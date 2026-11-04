@@ -17,6 +17,8 @@ import { QuickAstrologyTools } from './components/QuickAstrologyTools';
 import { FaqSection } from './components/FaqSection';
 import { Footer } from './components/Footer';
 import { ComprehensiveReport20Pages } from './components/ComprehensiveReport20Pages';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import type { FullHoroscope, PredictionCategory, TimelineEvent } from './types/astrology';
 import { Printer, Share2, Sparkles, Check, Info, Compass, HelpCircle, BookOpen, Download } from 'lucide-react';
 import { calculateLocalHoroscope } from './utils/ephemeris';
@@ -298,6 +300,9 @@ export default function App() {
             ඔබේ ජන්ම දිනය, වේලාව සහ ස්ථානය ඇතුළත් කර රාශි කේන්දරය, නවාංශකය (D9), ග්‍රහ ස්ථාන, ජන්ම පඤ්චාංගය සහ වසර 120 ක විමශෝත්තරී දශා කාලසටහන ක්ෂණිකව ලබාගන්න.
           </p>
         </div>
+
+        {/* PWA Install Banner */}
+        <PWAInstallButton variant="banner" className="my-2" />
 
         {/* Input Form */}
         <BirthDetailsForm onSubmit={handleCalculate} isLoading={isLoading} />
@@ -678,6 +683,7 @@ export default function App() {
       )}
 
       <Footer />
+      <OfflineIndicator />
     </div>
   );
 }

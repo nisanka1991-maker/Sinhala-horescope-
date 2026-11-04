@@ -5,6 +5,7 @@
 
 import React, { useState } from 'react';
 import { Sparkles, Calendar, Moon, Compass, Heart, Menu, X, Star } from 'lucide-react';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface HeaderProps {
   onSelectTab?: (tab: string) => void;
@@ -34,8 +35,12 @@ export const Header: React.FC<HeaderProps> = ({ onSelectTab, activeTab = 'kendra
         <div className="flex items-center justify-between h-16">
           {/* Brand */}
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-600 to-amber-800 flex items-center justify-center text-white shadow-md shadow-amber-800/20 ring-2 ring-amber-400/30">
-              <span className="text-xl">🔮</span>
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-amber-600 to-amber-800 flex items-center justify-center text-white shadow-md shadow-amber-800/20 ring-2 ring-amber-400/30 overflow-hidden shrink-0">
+              <img
+                src="/android/launchericon-96x96.png"
+                alt="Horoscope Logo"
+                className="w-full h-full object-cover"
+              />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -74,22 +79,33 @@ export const Header: React.FC<HeaderProps> = ({ onSelectTab, activeTab = 'kendra
             })}
           </nav>
 
-          {/* Mobile menu button */}
-          <div className="md:hidden flex items-center">
-            <button
-              onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 rounded-lg text-stone-700 hover:text-stone-900 hover:bg-stone-100 focus:outline-hidden"
-              aria-label="Toggle Menu"
-            >
-              {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-            </button>
+          {/* Right Header Actions: Desktop PWA Install Button & Mobile Controls */}
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:block">
+              <PWAInstallButton variant="compact" />
+            </div>
+
+            {/* Mobile menu button */}
+            <div className="md:hidden flex items-center gap-2">
+              <PWAInstallButton variant="compact" className="sm:hidden text-[11px] px-2 py-1" />
+              <button
+                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
+                className="p-2 rounded-lg text-stone-700 hover:text-stone-900 hover:bg-stone-100 focus:outline-hidden"
+                aria-label="Toggle Menu"
+              >
+                {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
+              </button>
+            </div>
           </div>
         </div>
       </div>
 
       {/* Mobile menu dropdown */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-amber-200/50 bg-[#faf6ee] px-4 pt-2 pb-4 space-y-1 shadow-lg">
+        <div className="md:hidden border-t border-amber-200/50 bg-[#faf6ee] px-4 pt-2 pb-4 space-y-2 shadow-lg">
+          <div className="pt-1 pb-1">
+            <PWAInstallButton variant="button" className="w-full justify-center" />
+          </div>
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;

@@ -5,10 +5,31 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>සිංහල කේන්දරය (Sinhala Horoscope & Birth Chart)</title>
     <meta name="description" content="ශ්‍රී ලාංකික සම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය ක්‍රමයට අනුව නිවැරදි උපත් කේන්දරය, රාශි, නවාංශක, ග්‍රහ ස්ථාන, විමශෝත්තරී දශා සහ පලාපල වාර්තාව." />
+    
+    <!-- PWA & Mobile Web App Meta Tags -->
+    <meta name="theme-color" content="#78350f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="කේන්දරය" />
+    
+    <!-- App Icons (Android & iOS) -->
+    <link rel="icon" type="image/png" sizes="32x32" href="/ios/32.png" />
+    <link rel="icon" type="image/png" sizes="16x16" href="/ios/16.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="152x152" href="/ios/152.png" />
+    <link rel="apple-touch-icon" sizes="167x167" href="/ios/167.png" />
+    <link rel="apple-touch-icon" sizes="120x120" href="/ios/120.png" />
+    <link rel="manifest" href="/manifest.json" />
+
+    <!-- Open Graph & Twitter -->
     <meta property="og:title" content="සිංහල කේන්දරය (Sinhala Horoscope & Birth Chart)" />
     <meta property="og:description" content="ශ්‍රී ලාංකික සම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය ක්‍රමයට අනුව නිවැරදි උපත් කේන්දරය, රාශි, නවාංශක, ග්‍රහ ස්ථාන, විමශෝත්තරී දශා සහ පලාපල වාර්තාව." />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="/ios/512.png" />
     <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="/ios/512.png" />
+
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+Sinhala:wght@400;500;600;700;800&family=Cinzel:wght@600;700&display=swap" rel="stylesheet" crossorigin="anonymous" />
@@ -16,5 +37,17 @@
   <body class="bg-[#faf7f2] text-stone-900 font-sans antialiased min-h-screen">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      // Register PWA Service Worker
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').then((reg) => {
+            console.log('PWA Service Worker registered:', reg.scope);
+          }).catch((err) => {
+            console.log('PWA Service Worker registration failed:', err);
+          });
+        });
+      }
+    </script>
   </body>
 </html>

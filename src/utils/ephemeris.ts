@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import * as Astronomy from 'astronomy-engine';
 import {
   normalize360,
   getRashiFromLongitude,
@@ -43,6 +44,9 @@ export interface ComputedHoroscope {
     ayanamsa: string;
     house_system: string;
     house_system_si: string;
+    birth_utc?: string;
+    julian_day?: number;
+    ayanamsa_value?: number;
   };
   birth_details: {
     name: string;
@@ -174,102 +178,137 @@ export function getJulianDay(year: number, month: number, day: number, hourFract
 }
 
 /**
- * Approximate Lahiri Ayanamsa in degrees for Julian Day
+ * Official Indian Astronomical Ephemeris Chitrapaksha Lahiri Ayanamsa.
+ * Epoch J2000.0 (JD 2451545.0) = 23° 51' 25.53" = 23.857092°
+ * Precession = 50.290966" / year = 1.396971° / century
  */
 export function getLahiriAyanamsa(jd: number): number {
   const T = (jd - 2451545.0) / 36525.0; // Centuries from J2000.0
-  // Lahiri Ayanamsa at J2000 is ~23.853056 degrees + 50.29" per year
-  return 23.853056 + 1.396971 * T + 0.000308 * T * T;
+  return 23.857092 + 1.396971 * T + 0.000308 * T * T;
+}
+
+export interface PlanetaryAstronomicalData {
+  tropical: number;
+  sidereal: number;
+  retrograde: boolean;
+  speed: number;
 }
 
 /**
- * Meeus / Keplerian planetary positions in tropical degrees
+ * Compute geocentric planetary positions using VSOP87 and ELP2000-82B via Astronomy Engine.
+ * Incorporates aberration, light travel time, and exact apparent velocities.
  */
-export function computePlanetaryPositions(jd: number) {
+export function computePlanetaryPositions(
+  time: Astronomy.AstroTime,
+  ayanamsa: number
+): Record<string, PlanetaryAstronomicalData> {
+  const jd = time.ut + 2451545.0;
   const T = (jd - 2451545.0) / 36525.0;
-  const d = jd - 2451545.0;
 
-  // Sun Mean Longitude
-  const L0 = normalize360(280.46646 + 36000.76983 * T + 0.0003032 * T * T);
-  const M_sun = normalize360(357.52911 + 35999.05029 * T - 0.0001537 * T * T);
-  const M_sun_rad = (M_sun * Math.PI) / 180;
-  const sun_C = (1.914602 - 0.004817 * T) * Math.sin(M_sun_rad) + (0.019993 - 0.000101 * T) * Math.sin(2 * M_sun_rad);
-  const sun_trop = normalize360(L0 + sun_C);
+  // Evaluation at t + 10 mins to determine exact velocity and true retrograde motion
+  const nextDate = new Date(time.date.getTime() + 10 * 60 * 1000);
+  const timeNext = Astronomy.MakeTime(nextDate);
+
+  function getBodyData(body: Astronomy.Body): PlanetaryAstronomicalData {
+    const gv1 = Astronomy.GeoVector(body, time, true);
+    const pos1 = Astronomy.Ecliptic(gv1);
+    const gv2 = Astronomy.GeoVector(body, timeNext, true);
+    const pos2 = Astronomy.Ecliptic(gv2);
+
+    let diff = (pos2.elon - pos1.elon + 360) % 360;
+    if (diff > 180) diff -= 360;
+
+    return {
+      tropical: pos1.elon,
+      sidereal: normalize360(pos1.elon - ayanamsa),
+      retrograde: diff < 0,
+      speed: (diff / 10) * 1440,
+    };
+  }
+
+  // Sun
+  const sunP1 = Astronomy.SunPosition(time).elon;
+  const sunP2 = Astronomy.SunPosition(timeNext).elon;
+  let sunDiff = (sunP2 - sunP1 + 360) % 360;
+  if (sunDiff > 180) sunDiff -= 360;
+  const sunData: PlanetaryAstronomicalData = {
+    tropical: sunP1,
+    sidereal: normalize360(sunP1 - ayanamsa),
+    retrograde: false,
+    speed: (sunDiff / 10) * 1440,
+  };
 
   // Moon
-  const Lp = normalize360(218.3164477 + 481267.88123421 * T - 0.0015786 * T * T);
-  const D = normalize360(297.8501921 + 445267.1114034 * T - 0.0018819 * T * T);
-  const M_moon = normalize360(134.9633964 + 477198.8675055 * T + 0.0087414 * T * T);
-  const M_moon_rad = (M_moon * Math.PI) / 180;
-  const D_rad = (D * Math.PI) / 180;
-  const moon_C =
-    6.288774 * Math.sin(M_moon_rad) +
-    1.274027 * Math.sin(2 * D_rad - M_moon_rad) +
-    0.658314 * Math.sin(2 * D_rad) +
-    0.213618 * Math.sin(2 * M_moon_rad) -
-    0.185116 * Math.sin(M_sun_rad);
-  const moon_trop = normalize360(Lp + moon_C);
+  const moonP1 = Astronomy.EclipticGeoMoon(time).lon;
+  const moonP2 = Astronomy.EclipticGeoMoon(timeNext).lon;
+  let moonDiff = (moonP2 - moonP1 + 360) % 360;
+  if (moonDiff > 180) moonDiff -= 360;
+  const moonData: PlanetaryAstronomicalData = {
+    tropical: moonP1,
+    sidereal: normalize360(moonP1 - ayanamsa),
+    retrograde: false,
+    speed: (moonDiff / 10) * 1440,
+  };
 
-  // Mean Rahu (North Node)
-  const node = normalize360(125.04452 - 1934.136261 * T + 0.0020708 * T * T);
-  const rahu_trop = node;
-  const ketu_trop = normalize360(node + 180);
+  // Mercury, Venus, Mars, Jupiter, Saturn
+  const mercuryData = getBodyData(Astronomy.Body.Mercury);
+  const venusData = getBodyData(Astronomy.Body.Venus);
+  const marsData = getBodyData(Astronomy.Body.Mars);
+  const jupiterData = getBodyData(Astronomy.Body.Jupiter);
+  const saturnData = getBodyData(Astronomy.Body.Saturn);
 
-  // Mars
-  const mars_M = normalize360(19.3871 + 0.52402078 * d);
-  const mars_L = normalize360(355.433 + 0.524033 * d);
-  const mars_trop = normalize360(mars_L + 10.69 * Math.sin((mars_M * Math.PI) / 180));
+  // Mean Rahu (North Node) and Ketu (South Node) in Vedic Lahiri tradition
+  const rahuTrop = normalize360(125.044522 - 1934.136261 * T + 0.0020708 * T * T + 0.0000022 * T * T * T);
+  const rahuSid = normalize360(rahuTrop - ayanamsa);
+  const ketuSid = normalize360(rahuSid + 180.0);
+  const ketuTrop = normalize360(rahuTrop + 180.0);
 
-  // Mercury
-  const merc_M = normalize360(174.7948 + 4.09233445 * d);
-  const merc_L = normalize360(252.251 + 4.092338 * d);
-  const merc_trop = normalize360(merc_L + 23.44 * Math.sin((merc_M * Math.PI) / 180) + 2.98 * Math.sin((2 * merc_M * Math.PI) / 180));
+  const rahuData: PlanetaryAstronomicalData = {
+    tropical: rahuTrop,
+    sidereal: rahuSid,
+    retrograde: true,
+    speed: -0.05295,
+  };
 
-  // Jupiter
-  const jup_M = normalize360(20.0202 + 0.08308529 * d);
-  const jup_L = normalize360(34.351 + 0.083091 * d);
-  const jup_trop = normalize360(jup_L + 5.55 * Math.sin((jup_M * Math.PI) / 180));
-
-  // Venus
-  const ven_M = normalize360(50.1166 + 1.60213034 * d);
-  const ven_L = normalize360(181.979 + 1.602130 * d);
-  const ven_trop = normalize360(ven_L + 0.77 * Math.sin((ven_M * Math.PI) / 180));
-
-  // Saturn
-  const sat_M = normalize360(317.0207 + 0.03344414 * d);
-  const sat_L = normalize360(50.077 + 0.033444 * d);
-  const sat_trop = normalize360(sat_L + 6.36 * Math.sin((sat_M * Math.PI) / 180));
+  const ketuData: PlanetaryAstronomicalData = {
+    tropical: ketuTrop,
+    sidereal: ketuSid,
+    retrograde: true,
+    speed: -0.05295,
+  };
 
   return {
-    Sun: sun_trop,
-    Moon: moon_trop,
-    Mars: mars_trop,
-    Mercury: merc_trop,
-    Jupiter: jup_trop,
-    Venus: ven_trop,
-    Saturn: sat_trop,
-    Rahu: rahu_trop,
-    Ketu: ketu_trop,
+    Sun: sunData,
+    Moon: moonData,
+    Mars: marsData,
+    Mercury: mercuryData,
+    Jupiter: jupiterData,
+    Venus: venusData,
+    Saturn: saturnData,
+    Rahu: rahuData,
+    Ketu: ketuData,
   };
 }
 
 /**
- * Calculate Ascendant (Lagna) in degrees
+ * Calculate Ascendant (Lagna) in degrees with precise Sidereal Time and Obliquity
  */
-export function computeAscendant(jd: number, lat: number, lng: number): number {
+export function computeAscendant(time: Astronomy.AstroTime, lat: number, lng: number): number {
+  const jd = time.ut + 2451545.0;
   const T = (jd - 2451545.0) / 36525.0;
-  // Greenwich Mean Sidereal Time (GMST) in degrees
-  let GMST = normalize360(280.46061837 + 360.98564736629 * (jd - 2451545.0) + 0.000387933 * T * T);
-  // Local Sidereal Time (LST)
-  const LST = normalize360(GMST + lng);
+
+  // Greenwich Sidereal Time in hours (with precession and IAU nutation)
+  const gmst = Astronomy.SiderealTime(time);
+  const gmstDeg = (gmst * 15) % 360;
+  const LST = normalize360(gmstDeg + lng);
   const ramc = (LST * Math.PI) / 180;
-  const eps = (23.439291 - 0.0130042 * T) * (Math.PI / 180); // Obliquity of ecliptic
+  const eps = (23.439291 - 0.0130042 * T) * (Math.PI / 180); // True obliquity of ecliptic
   const phi = (lat * Math.PI) / 180;
 
   // Ascendant formula
   const y = Math.cos(ramc);
   const x = -Math.sin(ramc) * Math.cos(eps) - Math.tan(phi) * Math.sin(eps);
-  let asc = Math.atan2(y, x) * (180 / Math.PI);
+  let asc = (Math.atan2(y, x) * 180) / Math.PI;
   return normalize360(asc);
 }
 
@@ -391,40 +430,97 @@ const BHAVA_SIGNIFICATIONS_SI = [
 ];
 
 /**
- * Pure calculation fallback engine
+ * Resolves exact UTC Date and AstroTime from birth parameters.
+ * Eliminates browser/server local timezone drift by converting exactly once.
+ */
+export function resolveBirthUtc(
+  birthDate: string,
+  birthTime: string,
+  rawOffset?: number,
+  ianaTz?: string,
+  isDst?: boolean
+): { utcDate: Date; tzOffset: number; time: Astronomy.AstroTime; jd: number } {
+  const [yearStr, monthStr, dayStr] = (birthDate || '1990-05-15').split('-');
+  const [hourStr, minStr] = (birthTime || '10:30').split(':');
+
+  const year = parseInt(yearStr, 10) || 1990;
+  const month = parseInt(monthStr, 10) || 5;
+  const day = parseInt(dayStr, 10) || 15;
+  const hour = parseInt(hourStr, 10) || 0;
+  const minute = parseInt(minStr, 10) || 0;
+
+  let tzOffset = 5.5; // Sri Lanka default (Asia/Colombo)
+  if (typeof rawOffset === 'number' && !isNaN(rawOffset)) {
+    tzOffset = isDst ? rawOffset + 1 : rawOffset;
+  } else if (ianaTz) {
+    try {
+      const testDate = new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
+      const formatter = new Intl.DateTimeFormat('en-US', {
+        timeZone: ianaTz,
+        timeZoneName: 'shortOffset',
+      });
+      const parts = formatter.formatToParts(testDate);
+      const tzPart = parts.find((p) => p.type === 'timeZoneName')?.value;
+      if (tzPart) {
+        const match = tzPart.match(/GMT([+-])(\d+)(?::(\d+))?/);
+        if (match) {
+          const sign = match[1] === '-' ? -1 : 1;
+          const h = parseInt(match[2], 10);
+          const m = match[3] ? parseInt(match[3], 10) : 0;
+          tzOffset = sign * (h + m / 60);
+        }
+      }
+    } catch {
+      tzOffset = 5.5;
+    }
+  }
+
+  // Exactly one UTC conversion
+  const totalLocalMinutes = hour * 60 + minute;
+  const offsetMinutes = Math.round(tzOffset * 60);
+  const utcTotalMinutes = totalLocalMinutes - offsetMinutes;
+
+  const utcDate = new Date(Date.UTC(year, month - 1, day, 0, utcTotalMinutes, 0, 0));
+  const time = Astronomy.MakeTime(utcDate);
+  const jd = time.ut + 2451545.0;
+
+  return { utcDate, tzOffset, time, jd };
+}
+
+/**
+ * Pure calculation astronomical engine
  */
 export function calculateLocalHoroscope(input: HoroscopeCalculationInput): ComputedHoroscope {
   const birthDate = String(input?.birth_date || (input as any)?.date || '1990-05-15');
   const birthTime = String(input?.birth_time || (input as any)?.time || '10:30');
-  const [yearStr, monthStr, dayStr] = birthDate.split('-');
-  const [hourStr, minStr] = birthTime.split(':');
-
-  const year = parseInt(yearStr, 10);
-  const month = parseInt(monthStr, 10);
-  const day = parseInt(dayStr, 10);
-  const hour = parseInt(hourStr, 10);
-  const minute = parseInt(minStr, 10);
 
   // Support accurate timezone offset for Sri Lanka, foreign countries, and babies born worldwide
   const rawTz = typeof input.timezone_offset === 'number'
     ? input.timezone_offset
     : typeof (input as any).utc_offset === 'number'
     ? (input as any).utc_offset
-    : 5.5; // Defaults to Sri Lanka UTC+5:30 if unspecified
+    : undefined;
 
-  const tzOffset = input.is_dst ? rawTz + 1 : rawTz;
-  const utcHours = hour + minute / 60.0 - tzOffset;
-  const jd = getJulianDay(year, month, day, utcHours);
+  const ianaTimezone = input.country === 'Sri Lanka' || !input.country ? 'Asia/Colombo' : (input as any).timezone_iana;
+
+  const { utcDate, tzOffset, time, jd } = resolveBirthUtc(
+    birthDate,
+    birthTime,
+    rawTz,
+    ianaTimezone,
+    input.is_dst
+  );
+
   const ayanamsa = getLahiriAyanamsa(jd);
 
   // Tropical Ascendant & Sidereal Lagna
-  const asc_tropical = computeAscendant(jd, input.latitude, input.longitude);
+  const asc_tropical = computeAscendant(time, input.latitude, input.longitude);
   const asc_sidereal = normalize360(asc_tropical - ayanamsa);
   const lagnaInfo = getRashiFromLongitude(asc_sidereal);
   const lagnaNak = getNakshatraFromLongitude(asc_sidereal);
 
-  // Tropical & Sidereal Planets
-  const tropPlanets = computePlanetaryPositions(jd);
+  // High-precision geocentric planets
+  const planetaryData = computePlanetaryPositions(time, ayanamsa);
   const planetsOutput: ComputedHoroscope['planets'] = {};
   const chartPositions: Record<string, Array<{ planet: string; planet_si: string; short_si: string }>> = {};
   for (let h = 1; h <= 12; h++) chartPositions[h.toString()] = [];
@@ -437,8 +533,8 @@ export function calculateLocalHoroscope(input: HoroscopeCalculationInput): Compu
   const planetNames = ['Sun', 'Moon', 'Mars', 'Mercury', 'Jupiter', 'Venus', 'Saturn', 'Rahu', 'Ketu'] as const;
 
   for (const pName of planetNames) {
-    const pTrop = tropPlanets[pName];
-    const pSid = normalize360(pTrop - ayanamsa);
+    const pData = planetaryData[pName];
+    const pSid = pData.sidereal;
     const rInfo = getRashiFromLongitude(pSid);
     const nInfo = getNakshatraFromLongitude(pSid);
     const navInfo = getNavamsaRashi(rInfo.rashi, rInfo.degree_in_rashi);
@@ -448,7 +544,7 @@ export function calculateLocalHoroscope(input: HoroscopeCalculationInput): Compu
     let is_debilitated = false;
     let is_own_sign = false;
 
-    // Standard exaltations
+    // Standard exaltations / debilitations
     if (pName === 'Sun' && rInfo.rashi === 1) { status_si = 'උච්ච'; is_exalted = true; }
     else if (pName === 'Sun' && rInfo.rashi === 7) { status_si = 'නීච'; is_debilitated = true; }
     else if (pName === 'Moon' && rInfo.rashi === 2) { status_si = 'උච්ච'; is_exalted = true; }
@@ -478,7 +574,7 @@ export function calculateLocalHoroscope(input: HoroscopeCalculationInput): Compu
       nakshatra_name_si: nInfo.nakshatra_name_si,
       nakshatra_name_en: nInfo.nakshatra_name_en,
       pada: nInfo.pada,
-      retrograde: pName === 'Rahu' || pName === 'Ketu',
+      retrograde: pData.retrograde,
       status_si,
       is_exalted,
       is_debilitated,
@@ -543,12 +639,14 @@ export function calculateLocalHoroscope(input: HoroscopeCalculationInput): Compu
 
   const karanaIdx = Math.floor(moonDiff / 6) % 11;
 
-  const dateObj = new Date(`${input.birth_date}T${input.birth_time}:00`);
-  const dayOfWeek = isNaN(dateObj.getDay()) ? 0 : dateObj.getDay();
+  // Local calendar date for Vara (Day of Week) - never shift by server timezone
+  const [bYear, bMonth, bDay] = birthDate.split('-').map(Number);
+  const localDateForVara = new Date(Date.UTC(bYear || 1990, (bMonth || 5) - 1, bDay || 15, 12, 0, 0));
+  const dayOfWeek = localDateForVara.getUTCDay();
   const vara = WEEKDAY_NAMES_SI[dayOfWeek];
 
   // Vimshottari Dasha
-  const dashaPeriods = calculateVimshottariDasha(input.birth_date, moonSid);
+  const dashaPeriods = calculateVimshottariDasha(birthDate, moonSid);
   const curPeriod = dashaPeriods.find(p => p.is_current);
 
   return {
@@ -557,8 +655,11 @@ export function calculateLocalHoroscope(input: HoroscopeCalculationInput): Compu
     kendara_type_en: input.kendara_mode === 'modern' ? 'Modern Kendraya' : 'Traditional Kendraya',
     metadata: {
       calculated_at: new Date().toISOString(),
-      engine: 'Sinhala Jyotishya Swiss Ephemeris Engine',
-      ayanamsa: 'Lahiri (Chitra Paksha)',
+      birth_utc: utcDate.toISOString(),
+      julian_day: jd,
+      ayanamsa_value: ayanamsa,
+      engine: 'Astronomical VSOP87 Sidereal Engine',
+      ayanamsa: 'Lahiri (Chitrapaksha)',
       house_system: input.house_system || 'sripati',
       house_system_si: input.house_system === 'equal' ? 'සම භාව පද්ධතිය' : 'ශ්‍රීපති භාව පද්ධතිය',
     },

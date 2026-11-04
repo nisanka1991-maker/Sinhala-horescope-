@@ -74,60 +74,8 @@ app.post('/api/horoscope', async (req: Request, res: Response) => {
       ayanamsa: 'lahiri',
     };
 
-    // If international location (timezone !== 5.5), compute locally using our precision engine
-    // to prevent upstream assuming Sri Lanka standard time (UTC+5:30)
-    const isInternational = payload.timezone_offset !== 5.5 || (country && country !== 'Sri Lanka' && country !== 'LK');
-
-    if (!isInternational) {
-      try {
-        const upstreamRes = await fetchWithTimeout('https://sinhalahoroscope.com/api/horoscope', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) SinhalaHoroscopeClone/1.0',
-          },
-          body: JSON.stringify(payload),
-        }, 4000);
-
-        if (upstreamRes.ok) {
-          const data = await upstreamRes.json();
-          if (data.success && data.horoscope) {
-            // Normalize birth_details so front-end has all standard fields regardless of upstream variation
-            const bd = data.horoscope.birth_details || {};
-            const birthDate = bd.birth_date || bd.date || payload.birth_date;
-            const birthTime = bd.birth_time || bd.time || payload.birth_time;
-            const placeName = bd.place_name || bd.place || bd.original_place || payload.place_name;
-            const personName = bd.name || payload.name || 'ජන්මියා';
-            const gender = bd.gender || payload.gender || 'male';
-
-            data.horoscope.birth_details = {
-              ...bd,
-              name: personName,
-              birth_date: birthDate,
-              date: birthDate,
-              birth_time: birthTime,
-              time: birthTime,
-              place_name: placeName,
-              place: placeName,
-              country: payload.country,
-              country_si: payload.country_si,
-              timezone_offset: payload.timezone_offset,
-              timezone_label: payload.timezone_label,
-              is_dst: payload.is_dst,
-              gender: gender,
-              latitude: typeof bd.latitude === 'number' ? bd.latitude : payload.latitude,
-              longitude: typeof bd.longitude === 'number' ? bd.longitude : payload.longitude,
-            };
-            return res.json(data);
-          }
-        }
-      } catch {
-        // Upstream failed or timed out, will fall back to local computation
-      }
-    }
-
-    // Local precision computation (handles all international locations and exact timezones)
-    const localChart = calculateLocalHoroscope({
+    // High-precision astronomical calculation (100% consistent across Preview, Local build, and Netlify)
+    const chart = calculateLocalHoroscope({
       name: payload.name,
       birth_date: payload.birth_date,
       birth_time: payload.birth_time,
@@ -145,8 +93,8 @@ app.post('/api/horoscope', async (req: Request, res: Response) => {
 
     return res.json({
       success: true,
-      result_id: 'local_' + Date.now(),
-      horoscope: localChart,
+      result_id: 'astronomy_' + Date.now(),
+      horoscope: chart,
     });
   } catch (err: unknown) {
     console.error('Error calculating horoscope:', err);

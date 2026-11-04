@@ -303,7 +303,13 @@ export function calculateVimshottariDasha(
   currentDate: Date = new Date()
 ): DashaPeriod[] {
   const nak = getNakshatraFromLongitude(moonLongitude);
-  const birthDate = new Date(birthDateStr);
+  let birthDate: Date;
+  if (birthDateStr && birthDateStr.includes('-')) {
+    const [y, m, d] = birthDateStr.split('-').map(Number);
+    birthDate = new Date(Date.UTC(y, (m || 1) - 1, d || 1, 0, 0, 0));
+  } else {
+    birthDate = new Date(birthDateStr);
+  }
   if (isNaN(birthDate.getTime())) {
     return [];
   }

@@ -1,0 +1,6 @@
+{
+  "name": "සිංහල කේන්දරය (Sinhala Horoscope & Birth Chart)",
+  "description": "ශ්‍රී ලාංකික සම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය ක්‍රමයට අනුව නිවැරදි උපත් කේන්දරය, රාශි, නවාංශක, ග්‍රහ ස්ථාන, විමශෝත්තරී දශා සහ පලාපල වාර්තාව.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -139,6 +139,7 @@ export interface AIModelOption {
 export interface AIInterpretRequest {
   provider: AIProviderId;
   model?: string;
+  fallbackModels?: string[];
   apiKey?: string; // Optional user-supplied key held in memory only; never logged or stored
   customEndpoint?: string;
   question?: string;
@@ -169,11 +170,48 @@ const EXCLUDED_MODEL_PATTERNS = [
   /realtime/i,
   /transcribe/i,
   /speech/i,
+  /robotics/i,
+  /computer-use/i,
+  /nano-banana/i,
+  /image-generation/i,
+  /-image\b/i,
+  /deep-research/i,
+  /lyria/i,
+  /learnlm/i,
+  /medlm/i,
+  /tuning/i,
+  /palm/i,
+  /live/i,
 ];
+
+function getGeminiModelPriority(id: string): number {
+  const lower = id.toLowerCase();
+  if (lower === 'gemini-3-flash-preview') return 1;
+  if (lower.startsWith('gemini-3') && lower.includes('flash')) return 2;
+  if (lower === 'gemini-2.5-flash') return 3;
+  if (lower === 'gemini-2.5-flash-lite') return 4;
+  if (lower.startsWith('gemini-2.5-flash')) return 5;
+  if (lower === 'gemini-2.0-flash') return 6;
+  if (lower === 'gemini-2.0-flash-lite') return 7;
+  if (lower.startsWith('gemini-3') && lower.includes('pro')) return 8;
+  if (lower === 'gemini-2.5-pro') return 9;
+  if (lower.startsWith('gemini-2.5-pro')) return 10;
+  if (lower.includes('flash')) return 20;
+  if (lower.includes('pro')) return 25;
+  return 50;
+}
 
 function isRecommendedModelId(provider: AIProviderId, id: string): boolean {
   const lower = id.toLowerCase();
-  if (provider === 'gemini') return lower.includes('gemini-2.5-flash') || lower.includes('gemini-2.5-pro') || lower.includes('gemini-2.0-flash');
+  if (provider === 'gemini') {
+    return (
+      lower === 'gemini-3-flash-preview' ||
+      lower === 'gemini-2.5-flash' ||
+      lower === 'gemini-2.5-flash-lite' ||
+      lower === 'gemini-2.0-flash' ||
+      lower === 'gemini-2.5-pro'
+    );
+  }
   if (provider === 'openai') return lower === 'gpt-4o-mini' || lower === 'gpt-4o' || lower.startsWith('gpt-4.1');
   if (provider === 'anthropic') return lower.includes('sonnet') || lower.includes('opus');
   if (provider === 'groq') return lower.includes('llama-3.3-70b') || lower.includes('llama-3.1-70b');
@@ -205,12 +243,70 @@ export function normalizeDiscoveredModels(
   }
 
   cleaned.sort((a, b) => {
+    if (provider === 'gemini') {
+      const pa = getGeminiModelPriority(a.id);
+      const pb = getGeminiModelPriority(b.id);
+      if (pa !== pb) return pa - pb;
+    }
     if (a.recommended && !b.recommended) return -1;
     if (!a.recommended && b.recommended) return 1;
     return a.id.localeCompare(b.id);
   });
 
   return cleaned.slice(0, 80);
+}
+
+/**
+ * Formats upstream HTTP errors accurately without ever echoing back user API keys.
+ */
+export function formatUpstreamAiError(
+  providerName: string,
+  model: string,
+  status: number,
+  rawMessage?: string,
+  apiKey?: string
+): string {
+  let detail = (rawMessage || '').trim().slice(0, 220);
+  if (apiKey && apiKey.length >= 6) {
+    detail = detail.split(apiKey).join('[REDACTED]');
+  }
+  detail = detail.replace(/AIza[A-Za-z0-9_-]{10,}|sk-[A-Za-z0-9_-]{10,}|gsk_[A-Za-z0-9_-]{10,}/g, '[REDACTED]');
+
+  if (status === 503 || status === 502 || status === 504) {
+    return `${providerName} (${model}) is temporarily overloaded or experiencing high demand (HTTP ${status}). This is NOT an API key error — try again shortly or switch to a faster Flash model (e.g. gemini-3-flash-preview / gemini-2.5-flash).`;
+  }
+  if (status === 500) {
+    return `${providerName} (${model}) had a temporary server error (HTTP 500). Please retry or select another model.`;
+  }
+  if (status === 429) {
+    return `${providerName} (${model}) rate limit or quota exceeded (HTTP 429). Wait a moment, check your billing/quota, or pick a Lite/Flash model.`;
+  }
+  if (status === 404) {
+    return `${providerName} model "${model}" was not found or is deprecated (HTTP 404). Please select a different model from the list.`;
+  }
+  if (status === 401 || status === 403) {
+    return `${providerName} rejected the API key or permissions (HTTP ${status}). Verify that your key is valid and enabled for "${model}".`;
+  }
+  return detail
+    ? `${providerName} (${model}) returned HTTP ${status}: ${detail}`
+    : `${providerName} (${model}) returned HTTP ${status}.`;
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function readUpstreamErrorMessage(res: Response): Promise<string> {
+  try {
+    const json = await res.json();
+    return String(json?.error?.message || json?.message || '');
+  } catch {
+    return '';
+  }
 }
 
 /**
@@ -384,6 +480,8 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
   text?: string;
   provider?: string;
   model?: string;
+  requestedModel?: string;
+  fallbackNotice?: string;
   error?: string;
 }> {
   const provider = req.provider;
@@ -408,7 +506,7 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
 
   const isFullReport = req.mode === 'full_report' || !req.question?.trim();
   const maxTokens = isFullReport ? 4096 : 2048;
-  const model = (req.model || spec.defaultModel).trim();
+  const requestedModel = (req.model || spec.defaultModel).trim();
   const systemPrompt = buildAstrologySystemPrompt();
   const userMessage = [
     'Calculated Vedic Chart Data (AUTHORITATIVE — do NOT contradict or invent facts):',
@@ -436,102 +534,192 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
       : `User question (answer in natural Sinhala referencing only the data above): ${req.question?.trim()}`,
   ].join('\n');
 
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), isFullReport ? 55000 : 30000);
+  // Build ordered candidate list: primary model first, then unique validated fallbacks (max 3)
+  const fallbackList = Array.isArray(req.fallbackModels)
+    ? req.fallbackModels
+        .map((m) => String(m || '').trim())
+        .filter((m) => m && m !== requestedModel)
+        .slice(0, 3)
+    : [];
+  const candidates = [requestedModel, ...Array.from(new Set(fallbackList))];
 
-  try {
-    if (provider === 'gemini') {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemPrompt }] },
-          contents: [{ role: 'user', parts: [{ text: userMessage }] }],
-          generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens },
-        }),
-      });
-      if (!res.ok) {
-        return { ok: false, error: `Gemini API returned HTTP ${res.status}. Verify your API key and selected model.` };
+  const attemptSingleModel = async (
+    targetModel: string,
+    perCallTimeoutMs: number
+  ): Promise<{ ok: boolean; text?: string; retryable?: boolean; status?: number; error?: string }> => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), perCallTimeoutMs);
+
+    try {
+      if (provider === 'gemini') {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(key)}`;
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: [{ text: userMessage }] }],
+            generationConfig: { temperature: 0.4, maxOutputTokens: maxTokens },
+          }),
+        });
+        if (!res.ok) {
+          const rawMsg = await readUpstreamErrorMessage(res);
+          return {
+            ok: false,
+            status: res.status,
+            retryable: isRetryableStatus(res.status),
+            error: formatUpstreamAiError(spec.name, targetModel, res.status, rawMsg, key),
+          };
+        }
+        const data = await res.json();
+        const parts: Array<{ text?: string; thought?: boolean }> = data?.candidates?.[0]?.content?.parts || [];
+        const text = parts
+          .filter((p) => !p.thought && typeof p.text === 'string')
+          .map((p) => p.text)
+          .join('')
+          .trim();
+        if (!text) {
+          return { ok: false, retryable: false, error: `Gemini (${targetModel}) returned an empty response.` };
+        }
+        return { ok: true, text };
       }
-      const data = await res.json();
-      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!text) return { ok: false, error: 'Gemini returned an empty response.' };
-      return { ok: true, text, provider: spec.name, model };
-    }
 
-    if (provider === 'anthropic') {
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
+      if (provider === 'anthropic') {
+        const res = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': key,
+            'anthropic-version': '2023-06-01',
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: targetModel,
+            max_tokens: maxTokens,
+            system: systemPrompt,
+            messages: [{ role: 'user', content: userMessage }],
+          }),
+        });
+        if (!res.ok) {
+          const rawMsg = await readUpstreamErrorMessage(res);
+          return {
+            ok: false,
+            status: res.status,
+            retryable: isRetryableStatus(res.status),
+            error: formatUpstreamAiError(spec.name, targetModel, res.status, rawMsg, key),
+          };
+        }
+        const data = await res.json();
+        const text = data?.content?.[0]?.text;
+        if (!text) {
+          return { ok: false, retryable: false, error: `Anthropic (${targetModel}) returned an empty response.` };
+        }
+        return { ok: true, text };
+      }
+
+      // OpenAI-compatible providers (OpenAI, Groq, OpenRouter, DeepSeek, Custom allowlisted HTTPS)
+      let endpointUrl: string;
+      if (provider === 'openai') endpointUrl = 'https://api.openai.com/v1/chat/completions';
+      else if (provider === 'groq') endpointUrl = 'https://api.groq.com/openai/v1/chat/completions';
+      else if (provider === 'openrouter') endpointUrl = 'https://openrouter.ai/api/v1/chat/completions';
+      else if (provider === 'deepseek') endpointUrl = 'https://api.deepseek.com/v1/chat/completions';
+      else {
+        const check = validateCustomAiEndpoint(req.customEndpoint || '');
+        if (!check.ok || !check.url) {
+          return { ok: false, retryable: false, error: check.error || 'Invalid custom endpoint.' };
+        }
+        endpointUrl = check.url.toString();
+      }
+
+      const res = await fetch(endpointUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-api-key': key,
-          'anthropic-version': '2023-06-01',
+          Authorization: `Bearer ${key}`,
         },
         signal: controller.signal,
         body: JSON.stringify({
-          model,
+          model: targetModel,
+          temperature: 0.4,
           max_tokens: maxTokens,
-          system: systemPrompt,
-          messages: [{ role: 'user', content: userMessage }],
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userMessage },
+          ],
         }),
       });
       if (!res.ok) {
-        return { ok: false, error: `Anthropic API returned HTTP ${res.status}. Verify your API key and selected model.` };
+        const rawMsg = await readUpstreamErrorMessage(res);
+        return {
+          ok: false,
+          status: res.status,
+          retryable: isRetryableStatus(res.status),
+          error: formatUpstreamAiError(spec.name, targetModel, res.status, rawMsg, key),
+        };
       }
       const data = await res.json();
-      const text = data?.content?.[0]?.text;
-      if (!text) return { ok: false, error: 'Anthropic returned an empty response.' };
-      return { ok: true, text, provider: spec.name, model };
-    }
-
-    // OpenAI-compatible providers (OpenAI, Groq, OpenRouter, DeepSeek, Custom allowlisted HTTPS)
-    let endpointUrl: string;
-    if (provider === 'openai') endpointUrl = 'https://api.openai.com/v1/chat/completions';
-    else if (provider === 'groq') endpointUrl = 'https://api.groq.com/openai/v1/chat/completions';
-    else if (provider === 'openrouter') endpointUrl = 'https://openrouter.ai/api/v1/chat/completions';
-    else if (provider === 'deepseek') endpointUrl = 'https://api.deepseek.com/v1/chat/completions';
-    else {
-      const check = validateCustomAiEndpoint(req.customEndpoint || '');
-      if (!check.ok || !check.url) {
-        return { ok: false, error: check.error || 'Invalid custom endpoint.' };
+      const text = data?.choices?.[0]?.message?.content;
+      if (!text) {
+        return { ok: false, retryable: false, error: `${spec.name} (${targetModel}) returned an empty response.` };
       }
-      endpointUrl = check.url.toString();
+      return { ok: true, text };
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        return {
+          ok: false,
+          retryable: true,
+          error: `${spec.name} (${targetModel}) request timed out. Try a faster Flash model.`,
+        };
+      }
+      return {
+        ok: false,
+        retryable: false,
+        error: `Failed to reach ${spec.name}. Check your network and settings.`,
+      };
+    } finally {
+      clearTimeout(timeout);
     }
+  };
 
-    const res = await fetch(endpointUrl, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${key}`,
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        model,
-        temperature: 0.4,
-        max_tokens: maxTokens,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: userMessage },
-        ],
-      }),
-    });
-    if (!res.ok) {
-      return { ok: false, error: `${spec.name} API returned HTTP ${res.status}. Verify your API key and selected model.` };
+  let lastError = `Failed to get a response from ${spec.name}.`;
+  let primaryStatus: number | undefined;
+
+  for (let i = 0; i < candidates.length; i++) {
+    const targetModel = candidates[i];
+    const maxAttempts = i === 0 ? 2 : 1; // 1 retry on primary for transient 503/429
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const outcome = await attemptSingleModel(targetModel, isFullReport ? 38000 : 25000);
+      if (outcome.ok && outcome.text) {
+        const usedFallback = i > 0;
+        return {
+          ok: true,
+          text: outcome.text,
+          provider: spec.name,
+          model: targetModel,
+          requestedModel,
+          fallbackNotice: usedFallback
+            ? `${requestedModel} මොඩලය තාවකාලිකව කාර්යබහුල/ලබාගත නොහැකි වූ බැවින්${primaryStatus ? ` (HTTP ${primaryStatus})` : ''}, ${targetModel} මගින් වාර්තාව සකස් කරන ලදී.`
+            : undefined,
+        };
+      }
+      if (i === 0 && attempt === 1) primaryStatus = outcome.status;
+      lastError = outcome.error || lastError;
+
+      // Never retry or fallback on auth errors (401/403)
+      if (outcome.status === 401 || outcome.status === 403) {
+        return { ok: false, error: lastError };
+      }
+
+      if (outcome.retryable && attempt < maxAttempts) {
+        await sleep(1200);
+        continue;
+      }
+      break;
     }
-    const data = await res.json();
-    const text = data?.choices?.[0]?.message?.content;
-    if (!text) return { ok: false, error: `${spec.name} returned an empty response.` };
-    return { ok: true, text, provider: spec.name, model };
-  } catch (err: unknown) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      return { ok: false, error: `${spec.name} request timed out. Try a faster model or ask a focused question.` };
-    }
-    return { ok: false, error: `Failed to reach ${spec.name}. Check your network and settings.` };
-  } finally {
-    clearTimeout(timeout);
   }
+
+  return { ok: false, error: lastError };
 }
 
 /**

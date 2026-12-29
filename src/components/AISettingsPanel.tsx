@@ -43,11 +43,18 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
   const [apiKey, setApiKey] = useState<string>('');
   const [customEndpoint, setCustomEndpoint] = useState<string>('');
   const [reportMode, setReportMode] = useState<'full_report' | 'question'>('full_report');
+  const [autoFallback, setAutoFallback] = useState<boolean>(true);
   const [question, setQuestion] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
-  const [result, setResult] = useState<{ text: string; provider: string; model: string; mode: string } | null>(null);
+  const [result, setResult] = useState<{
+    text: string;
+    provider: string;
+    model: string;
+    mode: string;
+    fallbackNotice?: string;
+  } | null>(null);
 
   const lastFetchedKeySig = useRef<string>('');
   const activeSpec = AI_PROVIDERS.find((p) => p.id === provider) || AI_PROVIDERS[0];
@@ -149,12 +156,22 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
 
     try {
       const chartSummary = buildCompactChartSummaryForAi(horoscope);
+      const selectedModel = model.trim() || activeSpec.defaultModel;
+      const fallbackModels =
+        autoFallback && availableModels.length > 0
+          ? [
+              ...availableModels.filter((m) => m.recommended && m.id !== selectedModel).map((m) => m.id),
+              ...availableModels.filter((m) => !m.recommended && m.id !== selectedModel).map((m) => m.id),
+            ].slice(0, 3)
+          : undefined;
+
       const res = await fetch('/api/ai-interpret', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           provider,
-          model: model.trim() || activeSpec.defaultModel,
+          model: selectedModel,
+          fallbackModels,
           apiKey: apiKey.trim() || undefined,
           customEndpoint: provider === 'custom' ? customEndpoint.trim() : undefined,
           mode: reportMode,
@@ -174,8 +191,9 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
           setResult({
             text: outputText,
             provider: String(data.provider || activeSpec.name),
-            model: String(data.model || model),
+            model: String(data.model || selectedModel),
             mode: reportMode,
+            fallbackNotice: data.fallbackNotice ? String(data.fallbackNotice) : undefined,
           });
         }
       }
@@ -380,6 +398,18 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
           <p className="text-[11px] text-stone-500">
             ඔබේ API යතුර මෙම පිටුවේ මතකයේ (RAM) පමණක් තබා ගැනේ; කිසිවිටෙකත් සේවාදායකයේ, ගොනු වල හෝ බ්‍රවුසර් storage හි සුරැකෙන්නේ නැත.
           </p>
+
+          <label className="inline-flex items-start gap-2 text-[11px] text-stone-700 cursor-pointer pt-1">
+            <input
+              type="checkbox"
+              checked={autoFallback}
+              onChange={(e) => setAutoFallback(e.target.checked)}
+              className="mt-0.5 rounded border-stone-300 text-amber-800"
+            />
+            <span>
+              තෝරාගත් මොඩලය තාවකාලිකව කාර්යබහුල නම් (HTTP 503/429), ස්වයංක්‍රීයව වෙනත් ක්‍රියාකාරී Flash මොඩලයකට මාරු වන්න.
+            </span>
+          </label>
         </div>
 
         {/* Report Mode Switcher */}
@@ -462,6 +492,12 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
 
       {result && (
         <div className="p-4 sm:p-5 rounded-xl bg-amber-50/70 border border-amber-200 space-y-3">
+          {result.fallbackNotice && (
+            <div className="p-2.5 rounded-lg bg-amber-100 border border-amber-300 text-amber-950 text-[11px] flex items-start gap-2">
+              <AlertCircle className="w-3.5 h-3.5 text-amber-700 shrink-0 mt-0.5" />
+              <span>{result.fallbackNotice}</span>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-amber-900 border-b border-amber-200 pb-2">
             <span>
               {result.provider} • <span className="font-mono">{result.model}</span> •{' '}

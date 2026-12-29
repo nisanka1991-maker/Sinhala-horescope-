@@ -149,6 +149,9 @@ app.post('/api/ai-interpret', async (req: Request, res: Response) => {
     const body = req.body || {};
     const provider = String(body.provider || 'gemini') as AIProviderId;
     const model = typeof body.model === 'string' ? body.model : undefined;
+    const fallbackModels = Array.isArray(body.fallbackModels)
+      ? body.fallbackModels.filter((m: unknown): m is string => typeof m === 'string').slice(0, 3)
+      : undefined;
     const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
     const customEndpoint = typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined;
     const question = typeof body.question === 'string' ? body.question.slice(0, 1000) : undefined;
@@ -162,6 +165,7 @@ app.post('/api/ai-interpret', async (req: Request, res: Response) => {
     const result = await executeAiInterpretation({
       provider,
       model,
+      fallbackModels,
       apiKey,
       customEndpoint,
       question,
@@ -179,6 +183,8 @@ app.post('/api/ai-interpret', async (req: Request, res: Response) => {
       text: result.text,
       provider: result.provider,
       model: result.model,
+      requestedModel: result.requestedModel,
+      fallbackNotice: result.fallbackNotice,
     });
   } catch {
     return res.status(500).json({ success: false, error: 'AI interpretation request failed.' });

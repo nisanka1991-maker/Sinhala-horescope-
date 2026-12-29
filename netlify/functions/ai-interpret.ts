@@ -24,9 +24,14 @@ export const handler = async (event: any) => {
       };
     }
 
+    const fallbackModels = Array.isArray(body.fallbackModels)
+      ? body.fallbackModels.filter((m: unknown): m is string => typeof m === 'string').slice(0, 3)
+      : undefined;
+
     const result = await executeAiInterpretation({
       provider: String(body.provider || 'gemini') as AIProviderId,
       model: typeof body.model === 'string' ? body.model : undefined,
+      fallbackModels,
       apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
       customEndpoint: typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined,
       question: typeof body.question === 'string' ? body.question.slice(0, 1000) : undefined,
@@ -45,6 +50,8 @@ export const handler = async (event: any) => {
               text: result.text,
               provider: result.provider,
               model: result.model,
+              requestedModel: result.requestedModel,
+              fallbackNotice: result.fallbackNotice,
             }
           : { success: false, error: result.error }
       ),

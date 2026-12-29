@@ -32,6 +32,7 @@ import {
   validateCustomAiEndpoint,
   normalizeDiscoveredModels,
   deriveCustomModelsEndpoint,
+  formatUpstreamAiError,
 } from './aiProviders';
 import { calculatePorondam } from './vedic/porondam';
 import { getTaraBala, calculateSubaNakathForecast } from './vedic/subaNakath';
@@ -487,14 +488,19 @@ test('AI model normalization filters non-chat models and ranks recommended first
   const normalized = normalizeDiscoveredModels('gemini', [
     { id: 'models/text-embedding-004', label: 'Embedding' },
     { id: 'models/imagen-3.0-generate-001', label: 'Imagen' },
+    { id: 'models/gemini-2.5-flash-image', label: 'Flash Image' },
+    { id: 'models/gemini-robotics-er-1.5', label: 'Robotics' },
+    { id: 'models/gemini-2.5-computer-use-preview', label: 'Computer Use' },
     { id: 'models/gemini-1.5-flash-8b', label: 'Gemini 1.5 Flash 8B' },
     { id: 'models/gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
+    { id: 'models/gemini-3-flash-preview', label: 'Gemini 3 Flash Preview' },
     { id: 'models/gemini-2.5-flash', label: 'Duplicate' },
   ]);
-  assert.equal(normalized.length, 2);
-  assert.equal(normalized[0].id, 'gemini-2.5-flash');
+  assert.equal(normalized.length, 3);
+  assert.equal(normalized[0].id, 'gemini-3-flash-preview');
   assert.equal(normalized[0].recommended, true);
-  assert.equal(normalized[1].id, 'gemini-1.5-flash-8b');
+  assert.equal(normalized[1].id, 'gemini-2.5-flash');
+  assert.equal(normalized[2].id, 'gemini-1.5-flash-8b');
 
   assert.equal(
     deriveCustomModelsEndpoint('https://api.mistral.ai/v1/chat/completions').url,
@@ -502,5 +508,19 @@ test('AI model normalization filters non-chat models and ranks recommended first
   );
   assert.equal(deriveCustomModelsEndpoint('https://127.0.0.1/v1/chat/completions').ok, false);
   assert.equal(deriveCustomModelsEndpoint('http://api.mistral.ai/v1/chat/completions').ok, false);
+
+  const err503 = formatUpstreamAiError('Google Gemini', 'gemini-2.5-pro', 503, 'overloaded', 'AIzaSECRETKEY1234567890');
+  assert.ok(err503.includes('NOT an API key error'));
+  assert.ok(!err503.includes('AIzaSECRETKEY1234567890'));
+
+  const err429 = formatUpstreamAiError('Google Gemini', 'gemini-2.5-pro', 429, 'quota exceeded');
+  assert.ok(err429.includes('rate limit or quota'));
+
+  const err404 = formatUpstreamAiError('Google Gemini', 'old-model', 404);
+  assert.ok(err404.includes('not found or is deprecated'));
+
+  const err401 = formatUpstreamAiError('Google Gemini', 'gemini-2.5-flash', 401, 'bad key AIzaSECRETKEY1234567890', 'AIzaSECRETKEY1234567890');
+  assert.ok(err401.includes('rejected the API key'));
+  assert.ok(!err401.includes('AIzaSECRETKEY1234567890'));
 });
 

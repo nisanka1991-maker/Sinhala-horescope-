@@ -35,7 +35,12 @@ export const handler = async (event: any) => {
       apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
       customEndpoint: typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined,
       question: typeof body.question === 'string' ? body.question.slice(0, 1000) : undefined,
-      mode: body.mode === 'question' ? 'question' : 'full_report',
+      mode:
+        body.mode === 'report_20_pages'
+          ? 'report_20_pages'
+          : body.mode === 'question'
+          ? 'question'
+          : 'full_report',
       chartSummary,
     });
 

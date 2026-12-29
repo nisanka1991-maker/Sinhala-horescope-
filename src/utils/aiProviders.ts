@@ -4,6 +4,7 @@
  */
 
 import type { FullHoroscope } from '../types/astrology';
+import { build20PageAiPrompt } from './aiReportSections';
 
 export type AIProviderId =
   | 'gemini'
@@ -143,7 +144,7 @@ export interface AIInterpretRequest {
   apiKey?: string; // Optional user-supplied key held in memory only; never logged or stored
   customEndpoint?: string;
   question?: string;
-  mode?: 'full_report' | 'question';
+  mode?: 'full_report' | 'question' | 'report_20_pages';
   chartSummary: Record<string, unknown>;
 }
 
@@ -504,15 +505,18 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
     };
   }
 
-  const isFullReport = req.mode === 'full_report' || !req.question?.trim();
-  const maxTokens = isFullReport ? 4096 : 2048;
+  const is20PageReport = req.mode === 'report_20_pages';
+  const isFullReport = req.mode === 'full_report' || (!req.question?.trim() && !is20PageReport);
+  const maxTokens = is20PageReport ? 6144 : isFullReport ? 4096 : 2048;
   const requestedModel = (req.model || spec.defaultModel).trim();
   const systemPrompt = buildAstrologySystemPrompt();
   const userMessage = [
     'Calculated Vedic Chart Data (AUTHORITATIVE — do NOT contradict or invent facts):',
     JSON.stringify(req.chartSummary, null, 2),
     '',
-    isFullReport
+    is20PageReport
+      ? build20PageAiPrompt(req.question)
+      : isFullReport
       ? [
           'Generate a COMPREHENSIVE, WELL-STRUCTURED FULL HOROSCOPE PREDICTION REPORT in clear Sinhala covering ALL 14 sections below, citing the exact calculated planetary/house/yoga/Dasha/transit factors from the JSON:',
           '1. පෞරුෂය හා මූලික ස්වභාවය (Personality & Core Nature)',
@@ -689,7 +693,7 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
     const targetModel = candidates[i];
     const maxAttempts = i === 0 ? 2 : 1; // 1 retry on primary for transient 503/429
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-      const outcome = await attemptSingleModel(targetModel, isFullReport ? 38000 : 25000);
+      const outcome = await attemptSingleModel(targetModel, is20PageReport ? 50000 : isFullReport ? 38000 : 25000);
       if (outcome.ok && outcome.text) {
         const usedFallback = i > 0;
         return {

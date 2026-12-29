@@ -155,7 +155,12 @@ app.post('/api/ai-interpret', async (req: Request, res: Response) => {
     const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
     const customEndpoint = typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined;
     const question = typeof body.question === 'string' ? body.question.slice(0, 1000) : undefined;
-    const mode = body.mode === 'question' ? 'question' : 'full_report';
+    const mode =
+      body.mode === 'report_20_pages'
+        ? 'report_20_pages'
+        : body.mode === 'question'
+        ? 'question'
+        : 'full_report';
     const chartSummary = body.chartSummary;
 
     if (!chartSummary || typeof chartSummary !== 'object') {

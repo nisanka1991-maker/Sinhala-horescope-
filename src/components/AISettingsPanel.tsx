@@ -3,15 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect } from 'react';
 import type { FullHoroscope } from '../types/astrology';
 import {
   AI_PROVIDERS,
   ALLOWED_AI_HOSTS,
   buildCompactChartSummaryForAi,
   type AIProviderId,
-  type AIModelOption,
 } from '../utils/aiProviders';
+import { useAISession } from '../context/AISessionContext';
 import {
   KeyRound,
   Sparkles,
@@ -32,18 +32,27 @@ interface AISettingsPanelProps {
 }
 
 export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) => {
-  const [provider, setProvider] = useState<AIProviderId>('gemini');
-  const [model, setModel] = useState<string>(AI_PROVIDERS[0].defaultModel);
-  const [availableModels, setAvailableModels] = useState<AIModelOption[]>([]);
-  const [useManualModel, setUseManualModel] = useState<boolean>(false);
-  const [isLoadingModels, setIsLoadingModels] = useState<boolean>(false);
-  const [modelStatus, setModelStatus] = useState<{ kind: 'ok' | 'error'; msg: string } | null>(null);
+  const {
+    provider,
+    setProvider,
+    model,
+    setModel,
+    availableModels,
+    apiKey,
+    setApiKey,
+    customEndpoint,
+    setCustomEndpoint,
+    autoFallback,
+    setAutoFallback,
+    isLoadingModels,
+    modelStatus,
+    fetchModelsForKey,
+    clearKey,
+    lastFetchedKeySig,
+  } = useAISession();
 
-  // Security: user-supplied API key is kept strictly in React memory only (never stored or logged)
-  const [apiKey, setApiKey] = useState<string>('');
-  const [customEndpoint, setCustomEndpoint] = useState<string>('');
+  const [useManualModel, setUseManualModel] = useState<boolean>(false);
   const [reportMode, setReportMode] = useState<'full_report' | 'question'>('full_report');
-  const [autoFallback, setAutoFallback] = useState<boolean>(true);
   const [question, setQuestion] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,60 +65,7 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
     fallbackNotice?: string;
   } | null>(null);
 
-  const lastFetchedKeySig = useRef<string>('');
   const activeSpec = AI_PROVIDERS.find((p) => p.id === provider) || AI_PROVIDERS[0];
-
-  const fetchModelsForKey = useCallback(
-    async (targetProvider: AIProviderId, keyVal: string, endpointVal: string) => {
-      const trimmedKey = keyVal.trim();
-      if (!trimmedKey || trimmedKey.length < 10) return;
-      if (targetProvider === 'custom' && !endpointVal.trim()) return;
-
-      const sig = `${targetProvider}|${endpointVal.trim()}|${trimmedKey.slice(-6)}|${trimmedKey.length}`;
-      lastFetchedKeySig.current = sig;
-
-      setIsLoadingModels(true);
-      setModelStatus(null);
-      try {
-        const res = await fetch('/api/ai-models', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            provider: targetProvider,
-            apiKey: trimmedKey,
-            customEndpoint: targetProvider === 'custom' ? endpointVal.trim() : undefined,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok || !data.success || !Array.isArray(data.models) || data.models.length === 0) {
-          setAvailableModels([]);
-          setModelStatus({
-            kind: 'error',
-            msg: data.error || 'මොඩල් ලැයිස්තුව ලබා ගැනීමට නොහැකි විය. API යතුර පරීක්ෂා කරන්න.',
-          });
-          return;
-        }
-        const list: AIModelOption[] = data.models;
-        setAvailableModels(list);
-        setUseManualModel(false);
-        const preferred = list.find((m) => m.recommended) || list[0];
-        if (preferred) setModel(preferred.id);
-        setModelStatus({
-          kind: 'ok',
-          msg: `මොඩල් ${list.length} ක් ස්වයංක්‍රීයව හඳුනාගත්තා (${preferred?.id || ''} තෝරා ඇත).`,
-        });
-      } catch {
-        setAvailableModels([]);
-        setModelStatus({
-          kind: 'error',
-          msg: 'සේවාදායකය හා සම්බන්ධ වී මොඩල් ලැයිස්තුව ලබා ගැනීමට නොහැකි විය.',
-        });
-      } finally {
-        setIsLoadingModels(false);
-      }
-    },
-    []
-  );
 
   // Automatically discover models when user enters/pastes an API key (debounced)
   useEffect(() => {
@@ -125,27 +81,17 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
     }, 650);
 
     return () => clearTimeout(timer);
-  }, [apiKey, provider, customEndpoint, fetchModelsForKey]);
+  }, [apiKey, provider, customEndpoint, fetchModelsForKey, lastFetchedKeySig]);
 
   const handleProviderChange = (nextId: AIProviderId) => {
     setProvider(nextId);
-    const nextSpec = AI_PROVIDERS.find((p) => p.id === nextId);
-    if (nextSpec) {
-      setModel(nextSpec.defaultModel);
-    }
-    setAvailableModels([]);
     setUseManualModel(false);
-    setModelStatus(null);
     setError(null);
-    lastFetchedKeySig.current = '';
   };
 
   const handleClearKey = () => {
-    setApiKey('');
-    setAvailableModels([]);
-    setModelStatus(null);
+    clearKey();
     setError(null);
-    lastFetchedKeySig.current = '';
   };
 
   const handleGenerate = async (e: React.FormEvent) => {

@@ -36,6 +36,7 @@ import {
 } from './aiProviders';
 import { calculatePorondam } from './vedic/porondam';
 import { getTaraBala, calculateSubaNakathForecast } from './vedic/subaNakath';
+import { build20PageAiPrompt, parseAi20PageSections } from './aiReportSections';
 import type { DivisionalPlanetEntry, PlanetData } from '../types/astrology';
 
 // ============================================================
@@ -524,3 +525,37 @@ test('AI model normalization filters non-chat models and ranks recommended first
   assert.ok(!err401.includes('AIzaSECRETKEY1234567890'));
 });
 
+// ============================================================
+// 14. 20-Page AI Report Prompt & Section Parser
+// ============================================================
+test('20-page AI prompt includes all markers P9..P20 and parser extracts variants safely', () => {
+  const prompt = build20PageAiPrompt('විවාහය සහ වෘත්තිය පිළිබඳ විශේෂ අවධානය');
+  for (let p = 9; p <= 20; p++) {
+    assert.ok(prompt.includes(`[[P${p}]]`), `Prompt must include [[P${p}]]`);
+  }
+  assert.ok(prompt.includes('විවාහය සහ වෘත්තිය'));
+
+  const sample = [
+    '[[P09]]',
+    'පෞරුෂය සහ **මානසික** ශක්තිය.',
+    '**[[P10]]**',
+    ': වෘත්තීය දියුණුව ඉහළයි.',
+    '[[P11]]',
+    'ධන යෝග ක්‍රියාත්මකයි.',
+    '[[P20]]',
+    'සියලු යහපත සැලසේවා!',
+    '[[P99]]',
+    'Ignored out-of-range section',
+  ].join('\n');
+
+  const parsed = parseAi20PageSections(sample);
+  assert.equal(parsed.matchedCount, 4);
+  assert.equal(parsed.sections.p9_personality, 'පෞරුෂය සහ මානසික ශක්තිය.');
+  assert.equal(parsed.sections.p10_career_education, 'වෘත්තීය දියුණුව ඉහළයි.');
+  assert.equal(parsed.sections.p11_wealth_property, 'ධන යෝග ක්‍රියාත්මකයි.');
+  assert.ok(parsed.sections.p20_blessing_summary?.includes('සියලු යහපත සැලසේවා!'));
+
+  // Empty and unmarked inputs return 0 matches safely
+  assert.equal(parseAi20PageSections('').matchedCount, 0);
+  assert.equal(parseAi20PageSections('Just a plain paragraph without tags.').matchedCount, 0);
+});

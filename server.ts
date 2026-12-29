@@ -3,11 +3,16 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import 'dotenv/config';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { calculateLocalHoroscope } from './src/utils/ephemeris.ts';
+import { analyzeEntireHoroscope } from './src/utils/horoscopePredictions.ts';
+import { detectClassicalYogas } from './src/utils/vedic/yogas.ts';
+import { executeAiInterpretation, listAiModels, type AIProviderId } from './src/utils/aiProviders.ts';
+import type { HouseSystem, NodeMode } from './src/types/astrology.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,237 +20,168 @@ const __dirname = path.dirname(__filename);
 const app = express();
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 3000;
 
-app.use(express.json());
+app.use(express.json({ limit: '1mb' }));
 
-// Proxy helper with timeout
-async function fetchWithTimeout(url: string, options: RequestInit, timeoutMs = 4000) {
-  const controller = new AbortController();
-  const id = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, { ...options, signal: controller.signal });
-    clearTimeout(id);
-    return response;
-  } catch (error) {
-    clearTimeout(id);
-    throw error;
+function resolveChartFromBody(body: Record<string, any>) {
+  if (body?.horoscope?.planets && body?.horoscope?.lagna) {
+    return body.horoscope;
   }
+  const birth_date = body?.birth_date || body?.date;
+  const birth_time = body?.birth_time || body?.time;
+  if (!birth_date || !birth_time) {
+    throw new Error('Birth date and time are required.');
+  }
+  return calculateLocalHoroscope({
+    name: body.name || 'ජන්මියා',
+    birth_date: String(birth_date),
+    birth_time: String(birth_time),
+    place_name: body.place_name || 'කොළඹ',
+    country: body.country || 'Sri Lanka',
+    country_si: body.country_si || 'ශ්‍රී ලංකාව',
+    timezone_iana: typeof body.timezone_iana === 'string' ? body.timezone_iana : undefined,
+    timezone_offset: typeof body.timezone_offset === 'number' ? body.timezone_offset : undefined,
+    timezone_label: typeof body.timezone_label === 'string' ? body.timezone_label : undefined,
+    is_dst: typeof body.is_dst === 'boolean' ? body.is_dst : undefined,
+    latitude: typeof body.latitude === 'number' ? body.latitude : 6.9271,
+    longitude: typeof body.longitude === 'number' ? body.longitude : 79.8612,
+    gender: body.gender || 'male',
+    kendara_mode: body.kendara_mode === 'modern' ? 'modern' : 'traditional',
+    house_system: (['sripati', 'whole_sign', 'equal'].includes(body.house_system)
+      ? body.house_system
+      : 'sripati') as HouseSystem,
+    node_mode: (body.node_mode === 'true' ? 'true' : 'mean') as NodeMode,
+  });
 }
 
-// 1. Horoscope Endpoint
-app.post('/api/horoscope', async (req: Request, res: Response) => {
+// 1. Authoritative Horoscope Endpoint
+app.post('/api/horoscope', (req: Request, res: Response) => {
   try {
-    const {
-      name,
-      birth_date,
-      birth_time,
-      latitude,
-      longitude,
-      place_name,
-      country,
-      country_si,
-      timezone_offset,
-      timezone_label,
-      is_dst,
-      kendara_mode,
-      gender,
-    } = req.body;
-
-    if (!birth_date || !birth_time) {
-      return res.status(400).json({ success: false, error: 'Birth date and time are required' });
-    }
-
-    const payload = {
-      name: name || 'ජන්මියා',
-      birth_date,
-      birth_time,
-      place_name: place_name || 'කොළඹ',
-      country: country || 'Sri Lanka',
-      country_si: country_si || 'ශ්‍රී ලංකාව',
-      timezone_offset: typeof timezone_offset === 'number' ? timezone_offset : 5.5,
-      timezone_label: timezone_label || (timezone_offset !== undefined ? `UTC${timezone_offset >= 0 ? '+' : ''}${timezone_offset}` : 'UTC+05:30 (ශ්‍රී ලංකාව)'),
-      is_dst: Boolean(is_dst),
-      latitude: typeof latitude === 'number' ? latitude : 6.9271,
-      longitude: typeof longitude === 'number' ? longitude : 79.8612,
-      gender: gender || 'male',
-      kendara_mode: kendara_mode || 'traditional',
-      round_time: true,
-      round_minutes: 5,
-      snap_location: false,
-      ayanamsa: 'lahiri',
-    };
-
-    // High-precision astronomical calculation (100% consistent across Preview, Local build, and Netlify)
-    const chart = calculateLocalHoroscope({
-      name: payload.name,
-      birth_date: payload.birth_date,
-      birth_time: payload.birth_time,
-      place_name: payload.place_name,
-      country: payload.country,
-      country_si: payload.country_si,
-      timezone_offset: payload.timezone_offset,
-      timezone_label: payload.timezone_label,
-      is_dst: payload.is_dst,
-      latitude: payload.latitude,
-      longitude: payload.longitude,
-      gender: payload.gender,
-      kendara_mode: payload.kendara_mode as 'traditional' | 'modern',
-    });
-
+    const chart = resolveChartFromBody(req.body || {});
     return res.json({
       success: true,
       result_id: 'astronomy_' + Date.now(),
       horoscope: chart,
     });
   } catch (err: unknown) {
-    console.error('Error calculating horoscope:', err);
-    return res.status(500).json({ success: false, error: 'Calculation error' });
+    const msg = err instanceof Error ? err.message : 'Calculation error';
+    return res.status(400).json({ success: false, error: msg });
   }
 });
 
-// 2. Predictions Endpoint
-app.post('/api/predictions', async (req: Request, res: Response) => {
+// 2. Authoritative Chart-Based Predictions Endpoint (zero hardcoded predictions)
+app.post('/api/predictions', (req: Request, res: Response) => {
   try {
-    const payload = req.body;
-    try {
-      const upstreamRes = await fetchWithTimeout('https://sinhalahoroscope.com/api/predictions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      }, 4000);
-
-      if (upstreamRes.ok) {
-        const data = await upstreamRes.json();
-        if (data.success) {
-          return res.json(data);
-        }
-      }
-    } catch {
-      // Fallback
-    }
-
-    // High quality local Sinhala predictions fallback
-    const mockPredictions = [
-      {
-        category: 'career',
-        category_si: 'රැකියාව සහ වෘත්තිය',
-        prediction: '10 වන භාවය සහ දශා කාල අනුව වගකීම් සහගත තනතුරු, පරිපාලන හෝ කළමනාකරණ ක්ෂේත්‍ර වල සාර්ථකත්වයට සුදුසු පරිසරයක් නිර්මාණය වේ. ස්වයං උත්සාහයෙන් ඉදිරියට යාමට වාසනාව පවතී.',
-        confidence: 'ඉහළ විශ්වාසනීයත්වය',
-        confidence_level: 'high',
-        analysis: {
-          house: { number: 10, name_si: 'කර්ම භාවය', strength: 75 },
-          dasha: { messages: ['ක්‍රියාත්මක දශාව රැකියා ප්‍රගතියට හිතකරයි'] },
-        },
-      },
-      {
-        category: 'wealth',
-        category_si: 'ධන සම්පත් සහ ආදායම්',
-        prediction: '2 සහ 11 වන භාවයන්හි පිහිටීම් මධ්‍යස්ථ ධන යෝග පෙන්නුම් කරයි. සැලසුම්සහගත ඉතිරිකිරීම් සහ කල්පනාකාරී ආයෝජන මඟින් මූල්‍ය ස්ථාවරත්වය තහවුරු කරගත හැකිය.',
-        confidence: 'මධ්‍යම විශ්වාසනීයත්වය',
-        confidence_level: 'medium',
-        analysis: {
-          house: { number: 2, name_si: 'ධන භාවය', strength: 65 },
-          dasha: { messages: ['ආදායම් මාර්ග ක්‍රමානුකූලව වර්ධනය වේ'] },
-        },
-      },
-      {
-        category: 'health',
-        category_si: 'ශරීර සෞඛ්‍යය',
-        prediction: 'ලග්නාධිපතිගේ පිහිටීම අනුව සාමාන්‍ය ශරීර ශක්තිය යහපත් වේ. මානසික ආතතිය අවම කර ගැනීම, සමබර ආහාර රටාව සහ සුවබර නින්ද කෙරෙහි අවධානය යොමු කිරීම වැදගත් වේ.',
-        confidence: 'ඉහළ විශ්වාසනීයත්වය',
-        confidence_level: 'high',
-        analysis: {
-          house: { number: 1, name_si: 'තනු භාවය', strength: 70 },
-          dasha: { messages: ['සෞඛ්‍ය තත්ත්වය පිළිබඳව විශේෂ සැලකිල්ලක් යෝග්‍යයි'] },
-        },
-      },
-      {
-        category: 'marriage',
-        category_si: 'විවාහය සහ පවුල් ජීවිතය',
-        prediction: '7 වන භාවය සහ සිකුරු ග්‍රහ පිහිටීම අනුව පවුලේ සහයෝගය සහ අවබෝධය තුළින් සතුට පවත්වා ගැනීමට හැකි වේ. සහකරු/සහකාරිය සමඟ විවෘත සන්නිවේදනයක් පවත්වා ගැනීම යහපත්ය.',
-        confidence: 'මධ්‍යම විශ්වාසනීයත්වය',
-        confidence_level: 'medium',
-        analysis: {
-          house: { number: 7, name_si: 'කලත්‍ර භාවය', strength: 60 },
-          dasha: { messages: ['සම්බන්ධතා වල සහයෝගීතාවය වර්ධනය කරගත යුතුය'] },
-        },
-      },
-    ];
-
+    const chart = resolveChartFromBody(req.body || {});
+    const result = analyzeEntireHoroscope(chart);
     return res.json({
       success: true,
+      is_fallback: false,
       predictions: {
-        predictions: mockPredictions,
-        ranked_predictions: mockPredictions,
-        event_timeline: [
-          {
-            start_display: '2025',
-            end_display: '2027',
-            planet_si: 'ගුරු / රාහු',
-            type_si: 'ශුභ කාලය',
-            description_si: 'නව අවස්ථා සහ ජීවිතයේ ප්‍රගතිශීලී තීරණ සඳහා සුදුසු කාලසීමාවකි.',
-          },
-          {
-            start_display: '2027',
-            end_display: '2030',
-            planet_si: 'ශනි / බුධ',
-            type_si: 'ස්ථායිතා කාලය',
-            description_si: 'කැපවීමෙන් වැඩකටයුතු කිරීමෙන් දිගුකාලීන ප්‍රතිඵල ලැබෙන අවධියකි.',
-          },
-        ],
-        disclaimer: 'මෙය සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය උපදෙස් සඳහා පමණි.',
+        predictions: result.predictions,
+        ranked_predictions: result.predictions,
+        event_timeline: result.timeline,
+        summary: result.summary,
+        disclaimer: result.summary.disclaimer,
       },
-      is_fallback: true,
     });
   } catch (err: unknown) {
-    console.error('Predictions error:', err);
-    return res.status(500).json({ success: false, error: 'Predictions error' });
+    const msg = err instanceof Error ? err.message : 'Predictions calculation error';
+    return res.status(400).json({ success: false, error: msg });
   }
 });
 
-// 3. Yogas Endpoint
-app.post('/api/yogas', async (req: Request, res: Response) => {
+// 3. Authoritative Real Yoga Detection Endpoint (zero hardcoded yogas)
+app.post('/api/yogas', (req: Request, res: Response) => {
   try {
-    try {
-      const upstreamRes = await fetchWithTimeout('https://sinhalahoroscope.com/api/yogas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(req.body),
-      }, 4000);
-
-      if (upstreamRes.ok) {
-        const data = await upstreamRes.json();
-        return res.json(data);
-      }
-    } catch {
-      // Fallback
-    }
-
+    const chart = resolveChartFromBody(req.body || {});
+    const yogas = detectClassicalYogas(chart.lagna.rashi, chart.planets);
     return res.json({
       success: true,
       yogas: {
-        yogas: [
-          {
-            yoga: 'gaja_kesari',
-            name_si: 'ගජ කේසරී යෝගය',
-            name_en: 'Gaja Kesari Yoga',
-            description_si: 'ගුරු ග්‍රහයා සහ චන්ද්‍රයා කේන්ද්‍රස්ථාන ගතව පිහිටීමෙන් සෑදෙන උතුම් යෝගයකි.',
-            effect_si: 'බුද්ධිමත්කම, සමාජ ගෞරවය, දීර්ඝායුෂ සහ නායකත්ව ගුණාංග ලබා දීමට හේතු වේ.',
-            strength_si: 'ප්‍රබල',
-          },
-          {
-            yoga: 'budhaditya',
-            name_si: 'බුධාදිත්‍ය යෝගය',
-            name_en: 'Budhaditya Yoga',
-            description_si: 'රවි සහ බුධ ග්‍රහයින් එකම රාශියේ සංයෝග වීමෙන් ඇතිවන බුද්ධි යෝගයකි.',
-            effect_si: 'විශිෂ්ට මතක ශක්තිය, ගණිත සහ භාෂා ඥානය, වාග් චාතුර්‍යය වර්ධනය කරයි.',
-            strength_si: 'මධ්‍යම',
-          },
-        ],
+        yogas: yogas.map((y) => ({
+          yoga: y.id,
+          name_si: y.name_si,
+          name_en: y.name_en,
+          category_si: y.category_si,
+          description_si: y.description_si,
+          effect_si: y.effect_si,
+          factors: y.factors,
+          strength_si: y.strength_si,
+          is_auspicious: y.is_auspicious,
+          is_cancelled: y.is_cancelled,
+          cancellation_reason_si: y.cancellation_reason_si,
+        })),
       },
-      disclaimer_si: 'සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය පතපොත ඇසුරින් සකසන ලදී.',
+      disclaimer_si:
+        'සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය සිද්ධාන්ත ඇසුරින් සත්‍ය ග්‍රහ පිහිටීම් මත ගණනය කරන ලදී.',
+    });
+  } catch (err: unknown) {
+    const msg = err instanceof Error ? err.message : 'Yogas calculation error';
+    return res.status(400).json({ success: false, error: msg });
+  }
+});
+
+// 4. Multi-Platform AI Model Discovery Proxy (never stores or logs API keys)
+app.post('/api/ai-models', async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const provider = String(body.provider || 'gemini') as AIProviderId;
+    const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
+    const customEndpoint = typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined;
+
+    const result = await listAiModels({ provider, apiKey, customEndpoint });
+    if (!result.ok) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+    return res.json({
+      success: true,
+      provider: result.provider,
+      models: result.models || [],
     });
   } catch {
-    return res.status(500).json({ success: false, error: 'Yogas calculation error' });
+    return res.status(500).json({ success: false, error: 'Failed to load AI model list.' });
+  }
+});
+
+// 5. Multi-Platform AI Interpretation Proxy (never stores or logs API keys)
+app.post('/api/ai-interpret', async (req: Request, res: Response) => {
+  try {
+    const body = req.body || {};
+    const provider = String(body.provider || 'gemini') as AIProviderId;
+    const model = typeof body.model === 'string' ? body.model : undefined;
+    const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
+    const customEndpoint = typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined;
+    const question = typeof body.question === 'string' ? body.question.slice(0, 1000) : undefined;
+    const mode = body.mode === 'question' ? 'question' : 'full_report';
+    const chartSummary = body.chartSummary;
+
+    if (!chartSummary || typeof chartSummary !== 'object') {
+      return res.status(400).json({ success: false, error: 'chartSummary object is required.' });
+    }
+
+    const result = await executeAiInterpretation({
+      provider,
+      model,
+      apiKey,
+      customEndpoint,
+      question,
+      mode,
+      chartSummary,
+    });
+
+    if (!result.ok) {
+      return res.status(400).json({ success: false, error: result.error });
+    }
+
+    return res.json({
+      success: true,
+      interpretation: result.text,
+      text: result.text,
+      provider: result.provider,
+      model: result.model,
+    });
+  } catch {
+    return res.status(500).json({ success: false, error: 'AI interpretation request failed.' });
   }
 });
 
@@ -253,7 +189,6 @@ app.post('/api/yogas', async (req: Request, res: Response) => {
 async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
 
-  // Serve static assets from public/ (manifest, service worker, icons)
   app.use(express.static(path.resolve(__dirname, 'public')));
 
   if (!isProd) {
@@ -275,6 +210,6 @@ async function startServer() {
   });
 }
 
-startServer().catch(err => {
+startServer().catch((err) => {
   console.error('Failed to start server:', err);
 });

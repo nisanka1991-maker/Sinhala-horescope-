@@ -11,8 +11,9 @@ import {
   getCitiesForCountry,
   COMMON_TIMEZONES,
   formatTzOffset,
-  WorldCity,
+  getIanaTimezoneForLocation,
 } from '../utils/worldLocations';
+import type { HouseSystem, NodeMode } from '../types/astrology';
 
 export interface BirthFormData {
   name: string;
@@ -26,11 +27,14 @@ export interface BirthFormData {
   country_si: string;
   latitude: number;
   longitude: number;
+  timezone_iana?: string;
   timezone_offset: number;
   timezone_label: string;
   is_dst: boolean;
   gender: string;
   kendaraMode: 'traditional' | 'modern';
+  houseSystem: HouseSystem;
+  nodeMode: NodeMode;
 }
 
 interface BirthDetailsFormProps {
@@ -47,6 +51,8 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
   const [birthTime, setBirthTime] = useState('10:30');
   const [gender, setGender] = useState('male');
   const [kendaraMode, setKendaraMode] = useState<'traditional' | 'modern'>('traditional');
+  const [houseSystem, setHouseSystem] = useState<HouseSystem>('sripati');
+  const [nodeMode, setNodeMode] = useState<NodeMode>('mean');
 
   // Location mode: 'srilanka' or 'international'
   const [locationType, setLocationType] = useState<'srilanka' | 'international'>('srilanka');
@@ -274,6 +280,13 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
   const effectiveOffset = isDst ? timezoneOffset + 1 : timezoneOffset;
   const effectiveOffsetLabel = formatTzOffset(effectiveOffset);
 
+  const resolvedIanaTz =
+    locationType === 'srilanka'
+      ? 'Asia/Colombo'
+      : selectedCountryCode !== 'OTHER' && !isCustomCity
+      ? getIanaTimezoneForLocation(selectedCountryCode, selectedCityName)
+      : undefined;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -291,7 +304,9 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
       }
     }
 
-    const tzLabel = `${effectiveOffsetLabel} (${locationType === 'srilanka' ? 'Sri Lanka' : countryName}${isDst ? ' - DST' : ''})`;
+    const tzLabel = resolvedIanaTz
+      ? `${resolvedIanaTz} (Auto Historical TZ)`
+      : `${effectiveOffsetLabel} (${locationType === 'srilanka' ? 'Sri Lanka' : countryName}${isDst ? ' - DST' : ''})`;
 
     onSubmit({
       name,
@@ -305,11 +320,14 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
       country_si: countryNameSi,
       latitude,
       longitude,
+      timezone_iana: resolvedIanaTz,
       timezone_offset: effectiveOffset,
       timezone_label: tzLabel,
-      is_dst: isDst,
+      is_dst: resolvedIanaTz ? false : isDst,
       gender,
       kendaraMode,
+      houseSystem,
+      nodeMode,
     });
   };
 
@@ -556,7 +574,9 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
               {/* Timezone badge for Sri Lanka */}
               <div className="flex items-center gap-2 p-2.5 bg-amber-100/70 border border-amber-300/80 rounded-xl text-xs text-amber-950 font-medium">
                 <span className="text-base">🇱🇰</span>
-                <span>කාල කලාපය: <strong>ශ්‍රී ලංකා සම්මත වේලාව (UTC+05:30)</strong> • දේශාංශය: 79.86° E • අක්ෂාංශය: 6.93° N</span>
+                <span>
+                  කාල කලාපය: <strong>Asia/Colombo (Historical Auto DST)</strong> — 1996 (+6:30), 1996–2006 (+6:00) හා 2006 පසු (+5:30) ස්වයංක්‍රීයව ගැලපේ • Lat: {latitude.toFixed(2)}° • Lng: {longitude.toFixed(2)}°
+                </span>
               </div>
             </div>
           )}
@@ -642,8 +662,9 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
                   <select
                     id="intl-timezone"
                     value={timezoneOffset}
+                    disabled={Boolean(resolvedIanaTz)}
                     onChange={(e) => setTimezoneOffset(parseFloat(e.target.value))}
-                    className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden shadow-xs cursor-pointer"
+                    className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-stone-900 text-xs focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden shadow-xs cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   >
                     {COMMON_TIMEZONES.map((tz) => (
                       <option key={tz.offset} value={tz.offset}>
@@ -652,7 +673,9 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
                     ))}
                   </select>
                   <p className="text-[10px] text-stone-500 mt-0.5">
-                    නගරය තේරූ විට නියමිත කාල කලාපය ස්වයංක්‍රීයව තේරී ඇත. අවශ්‍ය නම් වෙනස් කළ හැක.
+                    {resolvedIanaTz
+                      ? `${resolvedIanaTz} සඳහා උපන් දිනයට අදාළ ඓතිහාසික කාල කලාපය ස්වයංක්‍රීයව යෙදේ.`
+                      : 'නගරය තේරූ විට නියමිත කාල කලාපය ස්වයංක්‍රීයව තේරී ඇත. අවශ්‍ය නම් වෙනස් කළ හැක.'}
                   </p>
                 </div>
 
@@ -662,19 +685,26 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
                     <Sun className="w-3.5 h-3.5 text-amber-600" />
                     <span>ග්‍රීෂ්ම සෘතු කාලය (DST)</span>
                   </label>
-                  <label className="flex items-center gap-2 p-2 bg-white rounded-xl border border-stone-300 cursor-pointer hover:bg-stone-50 transition shadow-2xs">
+                  <label
+                    className={`flex items-center gap-2 p-2 bg-white rounded-xl border border-stone-300 transition shadow-2xs ${
+                      resolvedIanaTz ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-stone-50'
+                    }`}
+                  >
                     <input
                       type="checkbox"
-                      checked={isDst}
+                      checked={resolvedIanaTz ? false : isDst}
+                      disabled={Boolean(resolvedIanaTz)}
                       onChange={(e) => setIsDst(e.target.checked)}
-                      className="w-4 h-4 text-amber-600 rounded border-stone-300 focus:ring-amber-500 cursor-pointer"
+                      className="w-4 h-4 text-amber-600 rounded border-stone-300 focus:ring-amber-500 cursor-pointer disabled:cursor-not-allowed"
                     />
                     <span className="text-xs text-stone-800 font-medium">
-                      Daylight Saving (+1 පැය)
+                      {resolvedIanaTz ? 'ස්වයංක්‍රීය DST (IANA)' : 'Daylight Saving (+1 පැය)'}
                     </span>
                   </label>
                   <span className="text-[10px] text-stone-500 mt-0.5">
-                    උපතේදී Daylight Saving පැවතුණේ නම් ලකුණු කරන්න
+                    {resolvedIanaTz
+                      ? 'අතින් සලකුණු කිරීම අවශ්‍ය නොවේ'
+                      : 'වෙනත් නගරයක උපතේදී DST පැවතුණේ නම් ලකුණු කරන්න'}
                   </span>
                 </div>
               </div>
@@ -684,9 +714,17 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
                 <div className="flex items-center gap-2">
                   <span className="text-sm">🌐</span>
                   <span>
-                    ජ්‍යෝතිෂ ගණනයට යොදාගන්නා නිරපේක්ෂ වේලාව:{' '}
-                    <strong className="text-sky-900 font-bold">{effectiveOffsetLabel}</strong>
-                    {isDst && <span className="text-amber-700 font-semibold ml-1">(ග්‍රීෂ්ම කාල ගැලපුම +1h සහිතව)</span>}
+                    කාල කලාප ගැලපුම:{' '}
+                    {resolvedIanaTz ? (
+                      <strong className="text-sky-900 font-bold">
+                        {resolvedIanaTz} (ඓතිහාසික DST ස්වයංක්‍රීයව ගණනය වේ)
+                      </strong>
+                    ) : (
+                      <>
+                        <strong className="text-sky-900 font-bold">{effectiveOffsetLabel}</strong>
+                        {isDst && <span className="text-amber-700 font-semibold ml-1">(Manual DST +1h)</span>}
+                      </>
+                    )}
                   </span>
                 </div>
                 <div className="text-[11px] text-stone-500 font-mono">
@@ -789,6 +827,39 @@ export const BirthDetailsForm: React.FC<BirthDetailsFormProps> = ({ onSubmit, is
               </div>
             </label>
           </div>
+        {/* Advanced Vedic Calculation Settings */}
+        <div className="pt-2 border-t border-amber-900/10 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label htmlFor="form-house-system" className="block text-xs font-semibold text-stone-800 mb-1">
+              භාව පද්ධතිය (House System)
+            </label>
+            <select
+              id="form-house-system"
+              value={houseSystem}
+              onChange={(e) => setHouseSystem(e.target.value as HouseSystem)}
+              className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs sm:text-sm text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden cursor-pointer"
+            >
+              <option value="sripati">ශ්‍රීපති භාව පද්ධතිය (Sripati / Porphyry — Default)</option>
+              <option value="whole_sign">සම්පූර්ණ රාශි (Whole Sign / Rashi)</option>
+              <option value="equal">සමාන භාව (Equal House)</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="form-node-mode" className="block text-xs font-semibold text-stone-800 mb-1">
+              රාහු / කේතු ගණනය (Lunar Node)
+            </label>
+            <select
+              id="form-node-mode"
+              value={nodeMode}
+              onChange={(e) => setNodeMode(e.target.value as NodeMode)}
+              className="w-full px-3 py-2 bg-white border border-stone-300 rounded-xl text-xs sm:text-sm text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden cursor-pointer"
+            >
+              <option value="mean">මධ්‍යම රාහු (Mean Rahu — Traditional Default)</option>
+              <option value="true">සත්‍ය රාහු (True / Osculating Rahu)</option>
+            </select>
+          </div>
+        </div>
         </div>
 
         {/* Submit Button */}

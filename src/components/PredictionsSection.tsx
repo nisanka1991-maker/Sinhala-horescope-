@@ -22,11 +22,18 @@ import {
   Star,
   CheckCircle2,
   Clock,
-  BookOpen,
   ChevronDown,
   ChevronUp,
+  User,
+  Store,
+  Users,
+  Baby,
+  Plane,
+  Orbit,
+  History,
 } from 'lucide-react';
 import { analyzeEntireHoroscope, type ComprehensiveHoroscopeAnalysis } from '../utils/horoscopePredictions';
+import { AISettingsPanel } from './AISettingsPanel';
 
 interface PredictionsSectionProps {
   horoscope?: FullHoroscope;
@@ -37,12 +44,20 @@ interface PredictionsSectionProps {
 }
 
 const CATEGORY_ICONS: Record<string, React.ElementType> = {
-  career: Briefcase,
-  wealth: Coins,
-  marriage: Heart,
-  health: HeartPulse,
+  personality: User,
   education: GraduationCap,
+  career: Briefcase,
+  business: Store,
+  marriage: Heart,
+  wealth: Coins,
+  family: Users,
+  children: Baby,
   property: Home,
+  foreign_travel: Plane,
+  health: HeartPulse,
+  current_dasha: Clock,
+  future_dasha: History,
+  current_transits: Orbit,
 };
 
 export const PredictionsSection: React.FC<PredictionsSectionProps> = ({
@@ -324,8 +339,21 @@ export const PredictionsSection: React.FC<PredictionsSectionProps> = ({
                       {p.prediction}
                     </p>
 
+                    {p.factors && p.factors.length > 0 && (
+                      <div className="mt-3 pt-2.5 border-t border-amber-900/10 flex flex-wrap gap-1.5">
+                        {p.factors.map((factor, fIdx) => (
+                          <span
+                            key={fIdx}
+                            className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[10px] sm:text-[11px] border border-stone-200"
+                          >
+                            {factor}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
                     {p.analysis?.dasha?.messages && p.analysis.dasha.messages.length > 0 && (
-                      <div className="mt-3 pt-2.5 border-t border-amber-900/10 text-xs text-amber-900 font-medium flex items-center gap-1.5">
+                      <div className="mt-2.5 pt-2 border-t border-amber-900/10 text-xs text-amber-900 font-medium flex items-center gap-1.5">
                         <Sparkles className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                         <span>{p.analysis.dasha.messages[0]}</span>
                       </div>
@@ -335,6 +363,55 @@ export const PredictionsSection: React.FC<PredictionsSectionProps> = ({
               })}
             </div>
           </div>
+
+          {/* Live Gochara Transit Snapshot Table */}
+          {analysis?.transits && (
+            <div className="p-4 sm:p-5 bg-white rounded-2xl border border-amber-900/15 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="font-bold text-sm sm:text-base text-stone-900 flex items-center gap-2">
+                  <Orbit className="w-4 h-4 text-amber-700" />
+                  <span>වර්තමාන ග්‍රහ ගෝචර සටහන (Live Gochara Transits)</span>
+                </h4>
+                <span className="text-[11px] font-mono text-stone-500">
+                  {analysis.transits.calculated_for_utc.replace('T', ' ').slice(0, 16)} UTC • අයනාංශය {analysis.transits.ayanamsa_value.toFixed(2)}°
+                </span>
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-stone-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-[#f7efe0] text-amber-950 font-bold border-b border-amber-900/10">
+                    <tr>
+                      <th className="py-2 px-3">ග්‍රහයා</th>
+                      <th className="py-2 px-3">ගෝචර රාශිය</th>
+                      <th className="py-2 px-3">අංශකය</th>
+                      <th className="py-2 px-3">නක්ෂත්‍රය</th>
+                      <th className="py-2 px-3">ලග්නයෙන්</th>
+                      <th className="py-2 px-3">සඳුගෙන්</th>
+                      <th className="py-2 px-3">ගමන</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-amber-900/10">
+                    {Object.values(analysis.transits.planets).map((tp) => (
+                      <tr key={tp.name_en} className="hover:bg-amber-50/40">
+                        <td className="py-2 px-3 font-semibold text-stone-900">{tp.name_si}</td>
+                        <td className="py-2 px-3 text-stone-800">{tp.rashi_name_si}</td>
+                        <td className="py-2 px-3 font-mono text-stone-600">{tp.degree_in_rashi.toFixed(2)}°</td>
+                        <td className="py-2 px-3 text-stone-700">{tp.nakshatra_name_si}</td>
+                        <td className="py-2 px-3 font-semibold text-amber-900">{tp.house_from_lagna} වැන්න</td>
+                        <td className="py-2 px-3 font-semibold text-indigo-900">{tp.house_from_moon} වැන්න</td>
+                        <td className="py-2 px-3">
+                          {tp.retrograde ? (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 text-[10px] font-bold">වක්‍ර</span>
+                          ) : (
+                            <span className="text-stone-500">සෘජු</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           {/* 3. Auspicious Guide & Planetary Remedies */}
           {analysis?.auspiciousGuide && (
@@ -399,8 +476,13 @@ export const PredictionsSection: React.FC<PredictionsSectionProps> = ({
             </div>
           )}
 
-          <div className="text-[11px] text-stone-500 italic text-center">
-            ⚠️ මෙම පලාපල සටහන සම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය නියමයන්ට අනුව සකස් කරන ලද්දකි. ජීවිතයේ තීරණාත්මක පියවර සඳහා විශේෂඥ ජ්‍යෝතිෂවේදියෙකුගෙන් වැඩිදුර සාකච්ඡා කිරීම සුදුසුය.
+          {/* Optional Multi-Platform AI Reading */}
+          {horoscope && <AISettingsPanel horoscope={horoscope} />}
+
+          <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-stone-700 text-center leading-relaxed">
+            ⚠️ <strong>සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය අවවාදය:</strong>{' '}
+            {analysis?.disclaimer ||
+              'මෙම පලාපල සටහන සම්ප්‍රදායික වෛදික ජ්‍යෝතිෂ්‍ය නියමයන්ට අනුව සකස් කරන ලද්දකි. මෙය විද්‍යාත්මකව තහවුරු කළ කරුණු, වෛද්‍ය රෝග විනිශ්චයක්, නීති උපදෙසක් හෝ මූල්‍ය සහතිකයක් නොවේ.'}
           </div>
         </div>
       ) : (

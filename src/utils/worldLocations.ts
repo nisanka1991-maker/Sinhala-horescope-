@@ -10,6 +10,7 @@ export interface WorldCity {
   lng: number;
   tz_offset: number; // UTC offset in hours (e.g. 5.5, 0, 10, -5)
   tz_name: string;
+  iana_tz?: string;
   has_dst?: boolean;
   dst_offset?: number;
 }
@@ -20,6 +21,7 @@ export interface CountryOption {
   name_en: string;
   flag: string;
   default_tz: number;
+  default_iana_tz?: string;
   cities: WorldCity[];
 }
 
@@ -484,3 +486,93 @@ export function formatTzOffset(offset: number): string {
   const minutes = Math.round((abs - hours) * 60);
   return `UTC${sign}${hours.toString().padStart(2, '0')}:${minutes.toString().padStart(2, '0')}`;
 }
+
+const COUNTRY_DEFAULT_IANA: Record<string, string> = {
+  LK: 'Asia/Colombo',
+  'Sri Lanka': 'Asia/Colombo',
+  GB: 'Europe/London',
+  'United Kingdom': 'Europe/London',
+  AU: 'Australia/Sydney',
+  Australia: 'Australia/Sydney',
+  US: 'America/New_York',
+  'United States': 'America/New_York',
+  CA: 'America/Toronto',
+  Canada: 'America/Toronto',
+  IT: 'Europe/Rome',
+  Italy: 'Europe/Rome',
+  AE: 'Asia/Dubai',
+  'United Arab Emirates': 'Asia/Dubai',
+  QA: 'Asia/Qatar',
+  Qatar: 'Asia/Qatar',
+  SA: 'Asia/Riyadh',
+  'Saudi Arabia': 'Asia/Riyadh',
+  KW: 'Asia/Kuwait',
+  Kuwait: 'Asia/Kuwait',
+  OM: 'Asia/Muscat',
+  Oman: 'Asia/Muscat',
+  NZ: 'Pacific/Auckland',
+  'New Zealand': 'Pacific/Auckland',
+  JP: 'Asia/Tokyo',
+  Japan: 'Asia/Tokyo',
+  KR: 'Asia/Seoul',
+  'South Korea': 'Asia/Seoul',
+  SG: 'Asia/Singapore',
+  Singapore: 'Asia/Singapore',
+  MY: 'Asia/Kuala_Lumpur',
+  Malaysia: 'Asia/Kuala_Lumpur',
+  IN: 'Asia/Kolkata',
+  India: 'Asia/Kolkata',
+  DE: 'Europe/Berlin',
+  Germany: 'Europe/Berlin',
+  FR: 'Europe/Paris',
+  France: 'Europe/Paris',
+  CY: 'Asia/Nicosia',
+  Cyprus: 'Asia/Nicosia',
+  MV: 'Indian/Maldives',
+  Maldives: 'Indian/Maldives',
+  CH: 'Europe/Zurich',
+  Switzerland: 'Europe/Zurich',
+  SE: 'Europe/Stockholm',
+  Sweden: 'Europe/Stockholm',
+  NO: 'Europe/Oslo',
+  Norway: 'Europe/Oslo',
+  NL: 'Europe/Amsterdam',
+  Netherlands: 'Europe/Amsterdam',
+  IE: 'Europe/Dublin',
+  Ireland: 'Europe/Dublin',
+  IL: 'Asia/Jerusalem',
+  Israel: 'Asia/Jerusalem',
+};
+
+const CITY_IANA_OVERRIDES: Array<{ match: RegExp; tz: string }> = [
+  // Australia
+  { match: /melbourne/i, tz: 'Australia/Melbourne' },
+  { match: /sydney/i, tz: 'Australia/Sydney' },
+  { match: /canberra/i, tz: 'Australia/Sydney' },
+  { match: /hobart/i, tz: 'Australia/Hobart' },
+  { match: /brisbane|gold coast/i, tz: 'Australia/Brisbane' },
+  { match: /perth/i, tz: 'Australia/Perth' },
+  { match: /adelaide/i, tz: 'Australia/Adelaide' },
+  { match: /darwin/i, tz: 'Australia/Darwin' },
+  // USA
+  { match: /los angeles|san francisco|silicon valley|seattle/i, tz: 'America/Los_Angeles' },
+  { match: /phoenix/i, tz: 'America/Phoenix' },
+  { match: /chicago|houston|dallas/i, tz: 'America/Chicago' },
+  { match: /new york|philadelphia|washington|boston|miami|atlanta/i, tz: 'America/New_York' },
+  // Canada
+  { match: /vancouver/i, tz: 'America/Vancouver' },
+  { match: /calgary|edmonton/i, tz: 'America/Edmonton' },
+  { match: /winnipeg/i, tz: 'America/Winnipeg' },
+  { match: /toronto|montreal|ottawa/i, tz: 'America/Toronto' },
+];
+
+export function getIanaTimezoneForLocation(countryCodeOrName?: string, cityName?: string): string | undefined {
+  if (cityName) {
+    for (const rule of CITY_IANA_OVERRIDES) {
+      if (rule.match.test(cityName)) return rule.tz;
+    }
+  }
+  if (!countryCodeOrName) return undefined;
+  return COUNTRY_DEFAULT_IANA[countryCodeOrName];
+}
+

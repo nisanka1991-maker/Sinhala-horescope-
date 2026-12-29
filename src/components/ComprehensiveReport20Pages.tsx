@@ -765,7 +765,11 @@ const ReportPageSheet: React.FC<PageSheetProps> = ({
       {/* Footer */}
       <div className="relative pt-3 border-t border-amber-900/20 flex flex-col sm:flex-row items-center justify-between text-[10px] text-stone-500 gap-2">
         <div>
-          නිරයන ලහිරි අයනාංශය (Lahiri Ayanamsa 23° 51') • ශ්‍රීපති භාව පද්ධතිය • නක්ෂත්‍ර පදනම
+          නිරයන ලහිරි අයනාංශය (Lahiri Ayanamsa{' '}
+          {typeof horoscope?.metadata?.ayanamsa_value === 'number'
+            ? `${Math.floor(horoscope.metadata.ayanamsa_value)}° ${Math.floor((horoscope.metadata.ayanamsa_value % 1) * 60)}'`
+            : 'Chitrapaksha'}
+          ) • {horoscope?.metadata?.house_system_si || 'ශ්‍රීපති භාව පද්ධතිය'} • නක්ෂත්‍ර පදනම
         </div>
         <div className="font-semibold text-amber-900">
           සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය උපදේශන වාර්තාව

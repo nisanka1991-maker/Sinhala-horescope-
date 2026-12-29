@@ -16,12 +16,13 @@ export const Header: React.FC<HeaderProps> = ({ onSelectTab, activeTab = 'kendra
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const navItems = [
-    { id: 'kendraya', label: 'කේන්දර බැලීම', icon: Compass, active: true },
-    { id: 'panchanga', label: 'පඤ්චාංගය', icon: Calendar },
-    { id: 'gochara', label: 'ගෝචාරය', icon: Moon },
-    { id: 'porondam', label: 'පොරොන්දම්', icon: Heart },
-    { id: 'suba_nakath', label: 'සුබ නැකත්', icon: Star },
+    { id: 'kendraya', label: 'කේන්දර බැලීම', breadcrumb: 'කේන්දර බැලීම (Kendraya)', icon: Compass },
+    { id: 'panchanga', label: 'පඤ්චාංගය', breadcrumb: 'පඤ්චාංගය (Daily & Birth Panchanga)', icon: Calendar },
+    { id: 'gochara', label: 'ගෝචාරය', breadcrumb: 'ග්‍රහ ගෝචරය (Live Transits)', icon: Moon },
+    { id: 'porondam', label: 'පොරොන්දම්', breadcrumb: 'පොරොන්දම් ගැලපීම (Compatibility)', icon: Heart },
+    { id: 'suba_nakath', label: 'සුබ නැකත්', breadcrumb: 'සුබ නැකත් (Tara & Chandra Bala)', icon: Star },
   ];
+  const activeNav = navItems.find((n) => n.id === activeTab) || navItems[0];
 
   return (
     <header className="border-b border-amber-900/10 bg-[#fbf8f2]/90 backdrop-blur sticky top-0 z-40">
@@ -65,8 +66,9 @@ export const Header: React.FC<HeaderProps> = ({ onSelectTab, activeTab = 'kendra
               return (
                 <button
                   key={item.id}
+                  type="button"
                   onClick={() => onSelectTab && onSelectTab(item.id)}
-                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors ${
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-medium transition-colors cursor-pointer ${
                     isActive
                       ? 'bg-amber-100/80 text-amber-900 border border-amber-300/60 shadow-xs'
                       : 'text-stone-700 hover:text-amber-900 hover:bg-amber-50/50'
@@ -133,9 +135,15 @@ export const Header: React.FC<HeaderProps> = ({ onSelectTab, activeTab = 'kendra
       {/* Breadcrumb row */}
       <div className="bg-[#f5efe2] border-t border-amber-900/5 px-4 sm:px-6 lg:px-8 py-1.5 text-xs text-stone-600 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <span>මුල් පිටුව</span>
+          <button
+            type="button"
+            onClick={() => onSelectTab && onSelectTab('kendraya')}
+            className="hover:text-amber-900 cursor-pointer"
+          >
+            මුල් පිටුව
+          </button>
           <span className="text-stone-400">›</span>
-          <span className="font-semibold text-amber-900">කේන්දර බැලීම (Kendraya)</span>
+          <span className="font-semibold text-amber-900">{activeNav.breadcrumb}</span>
         </div>
         <div className="hidden sm:flex items-center gap-2 text-stone-500">
           <span>ලහිරි අයනාංශය (Lahiri Ayanamsa)</span>

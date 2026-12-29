@@ -107,8 +107,9 @@ test('calculateLocalHoroscope generates complete Sinhala birth chart', async () 
   assert.ok(result.lagna.rashi_name_si);
   assert.ok(result.chandra_lagna.rashi_name_si);
   assert.equal(Object.keys(result.planets).length, 9);
+  assert.ok(result.bhavas);
   assert.equal(result.bhavas.length, 12);
-  assert.ok(result.panchanga.tithi.name_si);
-  assert.ok(result.dasha.periods.length >= 9);
+  assert.ok(result.panchanga?.tithi.name_si);
+  assert.ok(result.dasha && result.dasha.periods.length >= 9);
 });
 

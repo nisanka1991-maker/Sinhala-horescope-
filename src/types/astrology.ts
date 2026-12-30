@@ -217,9 +217,14 @@ export interface FullHoroscope {
   metadata?: {
     calculated_at?: string;
     engine?: string;
+    engine_id?: 'swisseph_wasm' | 'astronomy_engine';
+    swiss_ephemeris_version?: string;
+    ephemeris_source?: 'swisseph_se1' | 'moshier_fallback' | 'vsop87_elp2000';
+    moshier_fallback_bodies?: string[];
     engine_license?: string;
     ayanamsa?: string;
     ayanamsa_value?: number;
+    ayanamsa_mean_value?: number;
     nutation_arcsec?: number;
     house_system?: string;
     house_system_si?: string;
@@ -229,6 +234,11 @@ export interface FullHoroscope {
     julian_day?: number;
     mc_longitude?: number;
     asc_tropical?: number;
+    mc_tropical?: number;
+    sunrise_utc?: string;
+    sunset_utc?: string;
+    sunrise_local?: string;
+    sunset_local?: string;
     timezone_iana?: string;
     timezone_historical_note?: string;
     dasha_year_days?: number;

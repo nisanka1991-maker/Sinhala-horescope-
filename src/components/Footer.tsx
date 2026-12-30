@@ -21,10 +21,10 @@ export const Footer: React.FC = () => {
               </span>
             </div>
             <p className="text-xs text-stone-400 leading-relaxed max-w-md">
-              ශ්‍රී ලාංකික සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය ක්‍රමය, නිරයන ලහිරි (චිත්‍රපක්ෂ) අයනාංශය සහ නවීන VSOP87 / ELP2000-82B (astronomy-engine) තාරකා විද්‍යා ගණිත සූත්‍ර පදනම් කරගත් නිවැරදි උපත් කේන්දර, ෂෝඩශවර්ග, ශ්‍රීපති භාව හා විමශෝත්තරී දශා වාර්තාකරණ සේවාව.
+              ශ්‍රී ලාංකික සාම්ප්‍රදායික ජ්‍යෝතිෂ්‍ය ක්‍රමය, නිරයන ලහිරි (චිත්‍රපක්ෂ) අයනාංශය සහ නිල Swiss Ephemeris v2.10.03 (WASM • JPL .se1) තාරකා විද්‍යා ගණනයන් පදනම් කරගත් නිවැරදි උපත් කේන්දර, ෂෝඩශවර්ග, ශ්‍රීපති භාව හා විමශෝත්තරී දශා වාර්තාකරණ සේවාව.
             </p>
             <div className="text-[11px] text-amber-400/80 font-medium">
-              Lahiri Sidereal Zodiac • Sripati House System • Traditional Sinhala Kendraya
+              Swiss Ephemeris v2.10.03 (AGPL-3.0) • Lahiri Sidereal • Sripati Houses • Cloudflare Workers
             </div>
           </div>
 

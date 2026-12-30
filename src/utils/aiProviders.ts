@@ -137,6 +137,12 @@ export interface AIModelOption {
   recommended?: boolean;
 }
 
+export interface AISecretEnv {
+  GEMINI_API_KEY?: string;
+  OPENAI_API_KEY?: string;
+  ANTHROPIC_API_KEY?: string;
+}
+
 export interface AIInterpretRequest {
   provider: AIProviderId;
   model?: string;
@@ -146,12 +152,23 @@ export interface AIInterpretRequest {
   question?: string;
   mode?: 'full_report' | 'question' | 'report_20_pages';
   chartSummary: Record<string, unknown>;
+  env?: AISecretEnv;
 }
 
 export interface AIListModelsRequest {
   provider: AIProviderId;
   apiKey?: string; // Held strictly in memory for the single request; never logged or stored
   customEndpoint?: string;
+  env?: AISecretEnv;
+}
+
+function readProviderEnvKey(provider: AIProviderId, env?: AISecretEnv): string {
+  const procEnv =
+    typeof process !== 'undefined' && process && typeof process.env === 'object' ? process.env : undefined;
+  if (provider === 'gemini') return (env?.GEMINI_API_KEY || procEnv?.GEMINI_API_KEY || '').trim();
+  if (provider === 'openai') return (env?.OPENAI_API_KEY || procEnv?.OPENAI_API_KEY || '').trim();
+  if (provider === 'anthropic') return (env?.ANTHROPIC_API_KEY || procEnv?.ANTHROPIC_API_KEY || '').trim();
+  return '';
 }
 
 const EXCLUDED_MODEL_PATTERNS = [
@@ -303,7 +320,7 @@ function sleep(ms: number): Promise<void> {
 
 async function readUpstreamErrorMessage(res: Response): Promise<string> {
   try {
-    const json = await res.json();
+    const json = (await res.json()) as { error?: { message?: string }; message?: string };
     return String(json?.error?.message || json?.message || '');
   } catch {
     return '';
@@ -339,11 +356,7 @@ export async function listAiModels(req: AIListModelsRequest): Promise<{
     return { ok: false, error: `Unsupported AI provider: ${provider}` };
   }
 
-  const key =
-    (req.apiKey || '').trim() ||
-    (provider === 'gemini' ? (process.env.GEMINI_API_KEY || '').trim() : '') ||
-    (provider === 'openai' ? (process.env.OPENAI_API_KEY || '').trim() : '') ||
-    (provider === 'anthropic' ? (process.env.ANTHROPIC_API_KEY || '').trim() : '');
+  const key = (req.apiKey || '').trim() || readProviderEnvKey(provider, req.env);
 
   if (!key) {
     return {
@@ -362,7 +375,7 @@ export async function listAiModels(req: AIListModelsRequest): Promise<{
       if (!res.ok) {
         return { ok: false, error: `Gemini returned HTTP ${res.status}. Please check your API key.` };
       }
-      const data = await res.json();
+      const data = (await res.json()) as { models?: Array<Record<string, unknown>> };
       const raw = Array.isArray(data?.models) ? data.models : [];
       const genCapable = raw
         .filter((m: any) =>
@@ -395,7 +408,7 @@ export async function listAiModels(req: AIListModelsRequest): Promise<{
       if (!res.ok) {
         return { ok: false, error: `Anthropic returned HTTP ${res.status}. Please check your API key.` };
       }
-      const data = await res.json();
+      const data = (await res.json()) as { data?: Array<Record<string, unknown>> };
       const raw = Array.isArray(data?.data) ? data.data : [];
       const models = normalizeDiscoveredModels(
         provider,
@@ -432,7 +445,7 @@ export async function listAiModels(req: AIListModelsRequest): Promise<{
     if (!res.ok) {
       return { ok: false, error: `${spec.name} returned HTTP ${res.status}. Please check your API key.` };
     }
-    const data = await res.json();
+    const data = (await res.json()) as { data?: Array<Record<string, unknown>> };
     const raw = Array.isArray(data?.data) ? data.data : [];
     const models = normalizeDiscoveredModels(
       provider,
@@ -492,11 +505,7 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
   }
 
   // Resolve key: prefer user-supplied key, fallback to server environment variable only for Gemini/OpenAI/Anthropic
-  const key =
-    (req.apiKey || '').trim() ||
-    (provider === 'gemini' ? (process.env.GEMINI_API_KEY || '').trim() : '') ||
-    (provider === 'openai' ? (process.env.OPENAI_API_KEY || '').trim() : '') ||
-    (provider === 'anthropic' ? (process.env.ANTHROPIC_API_KEY || '').trim() : '');
+  const key = (req.apiKey || '').trim() || readProviderEnvKey(provider, req.env);
 
   if (!key) {
     return {
@@ -576,7 +585,9 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
             error: formatUpstreamAiError(spec.name, targetModel, res.status, rawMsg, key),
           };
         }
-        const data = await res.json();
+        const data = (await res.json()) as {
+          candidates?: Array<{ content?: { parts?: Array<{ text?: string; thought?: boolean }> } }>;
+        };
         const parts: Array<{ text?: string; thought?: boolean }> = data?.candidates?.[0]?.content?.parts || [];
         const text = parts
           .filter((p) => !p.thought && typeof p.text === 'string')
@@ -614,7 +625,7 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
             error: formatUpstreamAiError(spec.name, targetModel, res.status, rawMsg, key),
           };
         }
-        const data = await res.json();
+        const data = (await res.json()) as { content?: Array<{ text?: string }> };
         const text = data?.content?.[0]?.text;
         if (!text) {
           return { ok: false, retryable: false, error: `Anthropic (${targetModel}) returned an empty response.` };
@@ -662,7 +673,7 @@ export async function executeAiInterpretation(req: AIInterpretRequest): Promise<
           error: formatUpstreamAiError(spec.name, targetModel, res.status, rawMsg, key),
         };
       }
-      const data = await res.json();
+      const data = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
       const text = data?.choices?.[0]?.message?.content;
       if (!text) {
         return { ok: false, retryable: false, error: `${spec.name} (${targetModel}) returned an empty response.` };

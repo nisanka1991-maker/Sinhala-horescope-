@@ -1,5 +1,5 @@
 // Service Worker for Sinhala Horoscope PWA
-const CACHE_NAME = 'sinhala-horoscope-v1';
+const CACHE_NAME = 'sinhala-horoscope-v2';
 const PRECACHE_ASSETS = [
   '/',
   '/index.html',
@@ -40,8 +40,8 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
 
-  // Do not cache API calculation requests - allow real-time calculations
-  if (url.pathname.startsWith('/api/')) {
+  // Do not cache API calculation requests or server-side Swiss Ephemeris binary data
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/sweph/')) {
     event.respondWith(
       fetch(event.request).catch(() => {
         return new Response(JSON.stringify({ error: 'Network unavailable' }), {

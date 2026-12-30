@@ -1,0 +1,31 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "sinhala-horoscope",
+  "main": "./worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "rules": [
+    {
+      "type": "CompiledWasm",
+      "globs": ["**/*.wasm"],
+      "fallthrough": true
+    }
+  ],
+  "observability": {
+    "enabled": true
+  },
+  // Configure optional server-side AI fallback secrets via:
+  //   wrangler secret put GEMINI_API_KEY
+  //   wrangler secret put OPENAI_API_KEY
+  //   wrangler secret put ANTHROPIC_API_KEY
+  // Never store API keys in wrangler.jsonc or client bundles.
+  "vars": {
+    "ASTRONOMY_ENGINE": "swisseph_wasm_2.10.03"
+  }
+}

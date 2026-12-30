@@ -50,10 +50,11 @@ export default function App() {
     }
   };
 
-  // Predictions state
+  // Predictions & calculation error state
   const [predictions, setPredictions] = useState<PredictionCategory[]>([]);
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
   const [isLoadingPredictions, setIsLoadingPredictions] = useState<boolean>(false);
+  const [calculationError, setCalculationError] = useState<string | null>(null);
 
   const reportRef = useRef<HTMLDivElement>(null);
 
@@ -81,6 +82,47 @@ export default function App() {
     const computed = analyzeEntireHoroscope(sampleChart);
     setPredictions(computed.predictions);
     setTimeline(computed.timeline);
+
+    // Upgrade initial sample chart to authoritative Swiss Ephemeris v2.10.03 WASM from API
+    let cancelled = false;
+    fetch('/api/horoscope', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'නිදර්ශන උදාහරණය (Sample: Nimal Perera)',
+        birth_date: '1990-05-15',
+        birth_time: '10:30',
+        place_name: 'කොළඹ',
+        country: 'Sri Lanka',
+        country_si: 'ශ්‍රී ලංකාව',
+        timezone_iana: 'Asia/Colombo',
+        latitude: 6.9271,
+        longitude: 79.8612,
+        gender: 'male',
+        kendara_mode: 'traditional',
+        house_system: 'sripati',
+        node_mode: 'mean',
+      }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.success || !data?.horoscope) return;
+        const upgraded: FullHoroscope = {
+          ...normalizeHoroscopeData(data.horoscope),
+          is_sample: true,
+        };
+        setHoroscope(upgraded);
+        const upgradedPreds = analyzeEntireHoroscope(upgraded);
+        setPredictions(upgradedPreds.predictions);
+        setTimeline(upgradedPreds.timeline);
+      })
+      .catch(() => {
+        // Offline or unreachable — retain initial local sample preview
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const normalizeHoroscopeData = (chart: any, fallbackForm?: Partial<BirthFormData>): FullHoroscope => {
@@ -117,6 +159,7 @@ export default function App() {
 
   const handleCalculate = async (formData: BirthFormData) => {
     setIsLoading(true);
+    setCalculationError(null);
     try {
       const response = await fetch('/api/horoscope', {
         method: 'POST',
@@ -141,25 +184,29 @@ export default function App() {
         }),
       });
 
-      if (response.ok) {
-        const data = await response.json();
-        if (data.success && data.horoscope) {
-          const nextChart: FullHoroscope = {
-            ...normalizeHoroscopeData(data.horoscope, formData),
-            is_sample: false,
-          };
-          setHoroscope(nextChart);
-          setChartStyle(formData.kendaraMode === 'modern' ? 'modern' : 'traditional');
-          const computed = analyzeEntireHoroscope(nextChart);
-          setPredictions(computed.predictions);
-          setTimeline(computed.timeline);
-        } else {
-          fallbackToLocal(formData);
-        }
+      const data = await response.json().catch(() => null);
+      if (response.ok && data?.success && data?.horoscope) {
+        const nextChart: FullHoroscope = {
+          ...normalizeHoroscopeData(data.horoscope, formData),
+          is_sample: false,
+        };
+        setHoroscope(nextChart);
+        setChartStyle(formData.kendaraMode === 'modern' ? 'modern' : 'traditional');
+        const computed = analyzeEntireHoroscope(nextChart);
+        setPredictions(computed.predictions);
+        setTimeline(computed.timeline);
       } else {
-        fallbackToLocal(formData);
+        // Do NOT silently fall back to Astronomy Engine when Swiss Ephemeris returns an error!
+        const msg =
+          data?.error ||
+          `Swiss Ephemeris calculation failed (HTTP ${response.status}). Please verify your birth date, time, and location.`;
+        setCalculationError(msg);
       }
     } catch {
+      // Network unreachable (true offline PWA mode): explicitly notify user and use offline calculation
+      setCalculationError(
+        'සේවාදායකය (Swiss Ephemeris WASM) හා සම්බන්ධ විය නොහැක — නොබැඳි (Offline) Astronomy Engine ගණනය භාවිතා කර ඇත.'
+      );
       fallbackToLocal(formData);
     } finally {
       setIsLoading(false);
@@ -336,6 +383,24 @@ export default function App() {
         {/* Input Form */}
         <BirthDetailsForm onSubmit={handleCalculate} isLoading={isLoading} />
 
+        {/* Explicit Swiss Ephemeris Error / Offline Fallback Notice */}
+        {calculationError && (
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-rose-50 border border-rose-300 text-rose-900 text-xs sm:text-sm flex items-start gap-2.5 shadow-2xs"
+          >
+            <AlertTriangle className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+            <div className="flex-1">{calculationError}</div>
+            <button
+              type="button"
+              onClick={() => setCalculationError(null)}
+              className="text-xs font-bold text-rose-800 hover:underline cursor-pointer"
+            >
+              වසන්න
+            </button>
+          </div>
+        )}
+
         {/* Generated Horoscope Report Section */}
         {horoscope && (
           <div ref={reportRef} className="space-y-6 pt-4 border-t-2 border-amber-900/10">
@@ -431,6 +496,14 @@ export default function App() {
                 <div className="flex items-start gap-2.5">
                   <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div className="flex flex-wrap gap-x-3 gap-y-1 leading-relaxed">
+                    {horoscope.metadata?.engine && (
+                      <>
+                        <span>
+                          <strong>තාරකා එන්ජිම:</strong> {horoscope.metadata.engine}
+                        </span>
+                        <span>•</span>
+                      </>
+                    )}
                     <span>
                       <strong>ලහිරි අයනාංශය:</strong>{' '}
                       {typeof horoscope.metadata?.ayanamsa_value === 'number'
@@ -445,6 +518,15 @@ export default function App() {
                     <span>
                       <strong>රාහු/කේතු:</strong> {horoscope.metadata?.node_mode_si || 'මධ්‍යම රාහු (Mean)'}
                     </span>
+                    {(horoscope.metadata?.sunrise_local || horoscope.metadata?.sunset_local) && (
+                      <>
+                        <span>•</span>
+                        <span>
+                          <strong>සූර්යෝදය / අස්තය:</strong>{' '}
+                          {horoscope.metadata.sunrise_local || '—'} / {horoscope.metadata.sunset_local || '—'}
+                        </span>
+                      </>
+                    )}
                     {horoscope.metadata?.birth_utc && (
                       <>
                         <span>•</span>

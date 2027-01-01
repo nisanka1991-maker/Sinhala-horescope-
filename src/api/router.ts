@@ -14,12 +14,12 @@ import type SwissEph from 'swisseph-wasm';
 import { calculateSwissHoroscope, calculateSwissTransits } from '../utils/swissEphCore';
 import { analyzeEntireHoroscope } from '../utils/horoscopePredictions';
 import { detectClassicalYogas } from '../utils/vedic/yogas';
+import { type AISecretEnv } from '../utils/aiProviders';
 import {
-  executeAiInterpretation,
-  listAiModels,
-  type AIProviderId,
-  type AISecretEnv,
-} from '../utils/aiProviders';
+  getServerGeminiModelsResponse,
+  isServerGeminiConfigured,
+  runServerGeminiInterpretation,
+} from '../utils/geminiClient';
 import type { FullHoroscope, HouseSystem, NodeMode } from '../types/astrology';
 
 export interface ApiRouterDeps {
@@ -140,6 +140,7 @@ export async function handleApiRequest(request: Request, deps: ApiRouterDeps): P
         runtime: deps.runtime,
         engine: 'swisseph_wasm',
         swiss_ephemeris_version: swe.version() || '2.10.03',
+        ai_configured: isServerGeminiConfigured(deps.env),
         license: 'AGPL-3.0-or-later',
       });
     } catch (err) {
@@ -148,11 +149,24 @@ export async function handleApiRequest(request: Request, deps: ApiRouterDeps): P
           ok: false,
           runtime: deps.runtime,
           engine: 'swisseph_wasm',
+          ai_configured: isServerGeminiConfigured(deps.env),
           error: err instanceof Error ? err.message : 'Swiss Ephemeris initialization failed',
         },
         500
       );
     }
+  }
+
+  // Server-side Gemini model list (no client API key accepted or required)
+  if (pathname === '/api/ai-models' && method === 'GET') {
+    const info = getServerGeminiModelsResponse(deps.env);
+    return jsonResponse({
+      success: true,
+      configured: info.configured,
+      provider: info.provider,
+      defaultModel: info.defaultModel,
+      models: info.models,
+    });
   }
 
   // All remaining API routes accept POST JSON only
@@ -270,42 +284,31 @@ export async function handleApiRequest(request: Request, deps: ApiRouterDeps): P
     }
   }
 
-  // 6. Multi-Provider AI Model Discovery (keys never logged or stored)
+  // 6. Server-side Gemini Model List (ignores any client-supplied apiKey or customEndpoint)
   if (pathname === '/api/ai-models') {
-    try {
-      const provider = String(body.provider || 'gemini') as AIProviderId;
-      const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
-      const customEndpoint = typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined;
-
-      const result = await listAiModels({ provider, apiKey, customEndpoint, env: deps.env });
-      if (!result.ok) {
-        return jsonResponse({ success: false, error: result.error }, 400);
-      }
-      return jsonResponse({
-        success: true,
-        provider: result.provider,
-        models: result.models || [],
-      });
-    } catch {
-      return jsonResponse({ success: false, error: 'Failed to load AI model list.' }, 500);
-    }
+    const info = getServerGeminiModelsResponse(deps.env);
+    return jsonResponse({
+      success: true,
+      configured: info.configured,
+      provider: info.provider,
+      defaultModel: info.defaultModel,
+      models: info.models,
+    });
   }
 
-  // 7. Multi-Provider AI Interpretation Proxy (separate from astronomy; keys never logged or stored)
+  // 7. Server-side Gemini Interpretation via Interactions API (backend GEMINI_API_KEY only)
   if (pathname === '/api/ai-interpret') {
     try {
       const chartSummary = body.chartSummary;
-      if (!chartSummary || typeof chartSummary !== 'object') {
+      if (!chartSummary || typeof chartSummary !== 'object' || Array.isArray(chartSummary)) {
         return jsonResponse({ success: false, error: 'chartSummary object is required.' }, 400);
       }
 
-      const provider = String(body.provider || 'gemini') as AIProviderId;
       const model = typeof body.model === 'string' ? body.model : undefined;
       const fallbackModels = Array.isArray(body.fallbackModels)
         ? body.fallbackModels.filter((m: unknown): m is string => typeof m === 'string').slice(0, 3)
         : undefined;
-      const apiKey = typeof body.apiKey === 'string' ? body.apiKey : undefined;
-      const customEndpoint = typeof body.customEndpoint === 'string' ? body.customEndpoint : undefined;
+      const autoFallback = typeof body.autoFallback === 'boolean' ? body.autoFallback : true;
       const question = typeof body.question === 'string' ? body.question.slice(0, 1000) : undefined;
       const mode =
         body.mode === 'report_20_pages'
@@ -314,12 +317,10 @@ export async function handleApiRequest(request: Request, deps: ApiRouterDeps): P
           ? 'question'
           : 'full_report';
 
-      const result = await executeAiInterpretation({
-        provider,
+      const result = await runServerGeminiInterpretation({
         model,
         fallbackModels,
-        apiKey,
-        customEndpoint,
+        autoFallback,
         question,
         mode,
         chartSummary,
@@ -327,7 +328,10 @@ export async function handleApiRequest(request: Request, deps: ApiRouterDeps): P
       });
 
       if (!result.ok) {
-        return jsonResponse({ success: false, error: result.error }, 400);
+        return jsonResponse(
+          { success: false, error: result.error },
+          result.status && result.status >= 400 && result.status < 600 ? result.status : 502
+        );
       }
 
       return jsonResponse({

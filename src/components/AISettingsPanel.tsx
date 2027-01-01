@@ -3,20 +3,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import type { FullHoroscope } from '../types/astrology';
-import {
-  AI_PROVIDERS,
-  ALLOWED_AI_HOSTS,
-  buildCompactChartSummaryForAi,
-  type AIProviderId,
-} from '../utils/aiProviders';
+import { buildCompactChartSummaryForAi } from '../utils/aiProviders';
 import { useAISession } from '../context/AISessionContext';
 import {
-  KeyRound,
   Sparkles,
   ShieldCheck,
-  Trash2,
   AlertCircle,
   RefreshCw,
   CheckCircle2,
@@ -33,25 +26,17 @@ interface AISettingsPanelProps {
 
 export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) => {
   const {
-    provider,
-    setProvider,
     model,
     setModel,
     availableModels,
-    apiKey,
-    setApiKey,
-    customEndpoint,
-    setCustomEndpoint,
     autoFallback,
     setAutoFallback,
+    aiConfigured,
     isLoadingModels,
     modelStatus,
-    fetchModelsForKey,
-    clearKey,
-    lastFetchedKeySig,
+    refreshModels,
   } = useAISession();
 
-  const [useManualModel, setUseManualModel] = useState<boolean>(false);
   const [reportMode, setReportMode] = useState<'full_report' | 'question'>('full_report');
   const [question, setQuestion] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -65,35 +50,6 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
     fallbackNotice?: string;
   } | null>(null);
 
-  const activeSpec = AI_PROVIDERS.find((p) => p.id === provider) || AI_PROVIDERS[0];
-
-  // Automatically discover models when user enters/pastes an API key (debounced)
-  useEffect(() => {
-    const trimmed = apiKey.trim();
-    if (!trimmed || trimmed.length < 16) return;
-    if (provider === 'custom' && !customEndpoint.trim()) return;
-
-    const sig = `${provider}|${customEndpoint.trim()}|${trimmed.slice(-6)}|${trimmed.length}`;
-    if (lastFetchedKeySig.current === sig) return;
-
-    const timer = setTimeout(() => {
-      fetchModelsForKey(provider, trimmed, customEndpoint);
-    }, 650);
-
-    return () => clearTimeout(timer);
-  }, [apiKey, provider, customEndpoint, fetchModelsForKey, lastFetchedKeySig]);
-
-  const handleProviderChange = (nextId: AIProviderId) => {
-    setProvider(nextId);
-    setUseManualModel(false);
-    setError(null);
-  };
-
-  const handleClearKey = () => {
-    clearKey();
-    setError(null);
-  };
-
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -102,24 +58,19 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
 
     try {
       const chartSummary = buildCompactChartSummaryForAi(horoscope);
-      const selectedModel = model.trim() || activeSpec.defaultModel;
+      const selectedModel = model.trim() || 'gemini-helium';
       const fallbackModels =
         autoFallback && availableModels.length > 0
-          ? [
-              ...availableModels.filter((m) => m.recommended && m.id !== selectedModel).map((m) => m.id),
-              ...availableModels.filter((m) => !m.recommended && m.id !== selectedModel).map((m) => m.id),
-            ].slice(0, 3)
+          ? availableModels.filter((m) => m.id !== selectedModel).map((m) => m.id).slice(0, 3)
           : undefined;
 
       const res = await fetch('/api/ai-interpret', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          provider,
           model: selectedModel,
           fallbackModels,
-          apiKey: apiKey.trim() || undefined,
-          customEndpoint: provider === 'custom' ? customEndpoint.trim() : undefined,
+          autoFallback,
           mode: reportMode,
           question: question.trim() || undefined,
           chartSummary,
@@ -136,7 +87,7 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
         } else {
           setResult({
             text: outputText,
-            provider: String(data.provider || activeSpec.name),
+            provider: String(data.provider || 'Google Gemini'),
             model: String(data.model || selectedModel),
             mode: reportMode,
             fallbackNotice: data.fallbackNotice ? String(data.fallbackNotice) : undefined,
@@ -184,122 +135,31 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-amber-900/10">
         <div>
           <h4 className="font-bold text-base text-stone-900 flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-amber-700" />
-            <span>ඔබගේම AI API යතුරෙන් සම්පූර්ණ පලාපල වාර්තාව (Auto Model Detection)</span>
+            <Sparkles className="w-4 h-4 text-amber-700" />
+            <span>Google Gemini AI සම්පූර්ණ පලාපල වාර්තාව</span>
           </h4>
           <p className="text-xs text-stone-600 mt-0.5">
-            API යතුර ඇතුළත් කළ වහාම ලබාගත හැකි මොඩල් ලැයිස්තුව ස්වයංක්‍රීයව පූරණය වේ. ඔබ කැමති මොඩලය තෝරා සම්පූර්ණ අංශ 14 පලාපල වාර්තාව ලබාගන්න.
+            Swiss Ephemeris මගින් ගණනය කළ සත්‍ය කේන්දර දත්ත පදනම් කරගෙන සේවාදායකය හරහා සම්පූර්ණ අංශ 14 පලාපල වාර්තාව ලබාගන්න.
           </p>
         </div>
         <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-900 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg shrink-0 self-start sm:self-center">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-700" />
-          <span>යතුර මතකයේ පමණි (Never Stored)</span>
+          <span>{aiConfigured === false ? 'Backend වින්‍යාසය අවශ්‍යයි' : 'සේවාදායකය හරහා සම්බන්ධයි'}</span>
         </div>
       </div>
 
       <form onSubmit={handleGenerate} className="space-y-3.5">
-        {/* Provider + API Key row */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div>
-            <label htmlFor="ai-provider" className="block text-xs font-semibold text-stone-800 mb-1">
-              1. AI වේදිකාව (Provider)
-            </label>
-            <select
-              id="ai-provider"
-              value={provider}
-              onChange={(e) => handleProviderChange(e.target.value as AIProviderId)}
-              className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs sm:text-sm text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden"
-            >
-              {AI_PROVIDERS.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="ai-api-key" className="block text-xs font-semibold text-stone-800 mb-1">
-              2. {activeSpec.name} API යතුර (API Key)
-            </label>
-            <div className="flex items-center gap-2">
-              <input
-                id="ai-api-key"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={activeSpec.keyPlaceholder}
-                className="flex-1 px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs sm:text-sm font-mono text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden"
-              />
-              <button
-                type="button"
-                disabled={isLoadingModels || !apiKey.trim()}
-                onClick={() => fetchModelsForKey(provider, apiKey, customEndpoint)}
-                className="px-2.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
-                title="Load available models for this API key"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoadingModels ? 'animate-spin' : ''}`} />
-                <span className="hidden sm:inline">මොඩල්</span>
-              </button>
-              {apiKey && (
-                <button
-                  type="button"
-                  onClick={handleClearKey}
-                  className="px-2.5 py-2 rounded-xl border border-stone-300 bg-stone-100 hover:bg-rose-50 hover:border-rose-300 hover:text-rose-800 text-stone-700 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer"
-                  title="Clear API Key from memory"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {provider === 'custom' && (
-          <div>
-            <label htmlFor="ai-custom-endpoint" className="block text-xs font-semibold text-stone-800 mb-1">
-              HTTPS Endpoint URL (අනුමත සේවාදායක ලැයිස්තුවෙන්)
-            </label>
-            <input
-              id="ai-custom-endpoint"
-              type="url"
-              required
-              value={customEndpoint}
-              onChange={(e) => setCustomEndpoint(e.target.value)}
-              placeholder="https://api.mistral.ai/v1/chat/completions"
-              className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs sm:text-sm font-mono text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden"
-            />
-            <p className="text-[11px] text-stone-500 mt-1">
-              ආරක්ෂාව සඳහා අනුමත HTTPS domains පමණක්: {Array.from(ALLOWED_AI_HOSTS).join(', ')}
-            </p>
-          </div>
-        )}
-
-        {/* Model Selector (auto-populated from live API key) */}
+        {/* Model Selector (server-configured Gemini models) */}
         <div className="space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <label htmlFor="ai-model" className="block text-xs font-semibold text-stone-800">
-              3. මොඩලය තෝරන්න (Select Model {availableModels.length > 0 ? `• ${availableModels.length} හමුවිය` : ''})
-            </label>
-            {availableModels.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setUseManualModel((v) => !v)}
-                className="text-[11px] font-semibold text-amber-800 hover:underline cursor-pointer"
-              >
-                {useManualModel ? 'ලැයිස්තුවෙන් තෝරන්න' : 'වෙනත් මොඩල් නමක් ලියන්න'}
-              </button>
-            )}
-          </div>
-
-          {availableModels.length > 0 && !useManualModel ? (
+          <label htmlFor="ai-model" className="block text-xs font-semibold text-stone-800">
+            1. Google Gemini මොඩලය තෝරන්න ({availableModels.length} ලබාගත හැක)
+          </label>
+          <div className="flex items-center gap-2">
             <select
               id="ai-model"
               value={model}
               onChange={(e) => setModel(e.target.value)}
-              className="w-full px-3 py-2 bg-amber-50/40 border border-amber-300 rounded-xl text-xs sm:text-sm font-mono text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden"
+              className="flex-1 px-3 py-2 bg-amber-50/40 border border-amber-300 rounded-xl text-xs sm:text-sm font-mono text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden"
             >
               {availableModels.map((m) => (
                 <option key={m.id} value={m.id}>
@@ -308,23 +168,17 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
                 </option>
               ))}
             </select>
-          ) : (
-            <input
-              id="ai-model"
-              type="text"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder={activeSpec.defaultModel}
-              className="w-full px-3 py-2 bg-stone-50 border border-stone-300 rounded-xl text-xs sm:text-sm font-mono text-stone-900 focus:ring-2 focus:ring-amber-600 focus:border-amber-600 outline-hidden"
-            />
-          )}
-
-          {isLoadingModels && (
-            <div className="text-[11px] text-amber-800 flex items-center gap-1.5">
-              <RefreshCw className="w-3 h-3 animate-spin" />
-              <span>{activeSpec.name} වෙතින් ඔබගේ API යතුරට අදාළ මොඩල් ලැයිස්තුව ලබාගනිමින් පවතී...</span>
-            </div>
-          )}
+            <button
+              type="button"
+              disabled={isLoadingModels}
+              onClick={() => refreshModels()}
+              className="px-2.5 py-2 rounded-xl border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              title="AI තත්ත්වය නැවුම් කරන්න"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoadingModels ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">නැවුම්</span>
+            </button>
+          </div>
 
           {modelStatus && (
             <div
@@ -341,10 +195,6 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
             </div>
           )}
 
-          <p className="text-[11px] text-stone-500">
-            ඔබේ API යතුර මෙම පිටුවේ මතකයේ (RAM) පමණක් තබා ගැනේ; කිසිවිටෙකත් සේවාදායකයේ, ගොනු වල හෝ බ්‍රවුසර් storage හි සුරැකෙන්නේ නැත.
-          </p>
-
           <label className="inline-flex items-start gap-2 text-[11px] text-stone-700 cursor-pointer pt-1">
             <input
               type="checkbox"
@@ -353,7 +203,7 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
               className="mt-0.5 rounded border-stone-300 text-amber-800"
             />
             <span>
-              තෝරාගත් මොඩලය තාවකාලිකව කාර්යබහුල නම් (HTTP 503/429), ස්වයංක්‍රීයව වෙනත් ක්‍රියාකාරී Flash මොඩලයකට මාරු වන්න.
+              තෝරාගත් මොඩලය තාවකාලිකව කාර්යබහුල නම් (HTTP 503/429), ස්වයංක්‍රීයව වෙනත් ක්‍රියාකාරී Gemini මොඩලයකට මාරු වන්න.
             </span>
           </label>
         </div>
@@ -409,7 +259,7 @@ export const AISettingsPanel: React.FC<AISettingsPanelProps> = ({ horoscope }) =
 
         <button
           type="submit"
-          disabled={isLoading}
+          disabled={isLoading || aiConfigured === false}
           className="px-5 py-2.5 bg-gradient-to-r from-amber-700 to-amber-900 hover:from-amber-800 hover:to-amber-950 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
         >
           {isLoading ? (

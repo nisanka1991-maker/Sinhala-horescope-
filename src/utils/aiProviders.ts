@@ -28,7 +28,7 @@ export const AI_PROVIDERS: AIProviderSpec[] = [
   {
     id: 'gemini',
     name: 'Google Gemini',
-    defaultModel: 'gemini-2.5-flash',
+    defaultModel: 'gemini-helium',
     endpointHost: 'generativelanguage.googleapis.com',
     keyPlaceholder: 'AIza...',
     docsUrl: 'https://aistudio.google.com/app/apikey',
@@ -204,13 +204,13 @@ const EXCLUDED_MODEL_PATTERNS = [
 
 function getGeminiModelPriority(id: string): number {
   const lower = id.toLowerCase();
-  if (lower === 'gemini-3-flash-preview') return 1;
-  if (lower.startsWith('gemini-3') && lower.includes('flash')) return 2;
-  if (lower === 'gemini-2.5-flash') return 3;
-  if (lower === 'gemini-2.5-flash-lite') return 4;
-  if (lower.startsWith('gemini-2.5-flash')) return 5;
-  if (lower === 'gemini-2.0-flash') return 6;
-  if (lower === 'gemini-2.0-flash-lite') return 7;
+  if (lower === 'gemini-helium') return 0;
+  if (lower === 'gemini-3.5-flash-lite') return 1;
+  if (lower === 'gemini-3-flash-preview') return 2;
+  if (lower.startsWith('gemini-3') && lower.includes('flash')) return 3;
+  if (lower === 'gemini-2.5-flash') return 4;
+  if (lower === 'gemini-2.5-flash-lite') return 5;
+  if (lower.startsWith('gemini-2.5-flash')) return 6;
   if (lower.startsWith('gemini-3') && lower.includes('pro')) return 8;
   if (lower === 'gemini-2.5-pro') return 9;
   if (lower.startsWith('gemini-2.5-pro')) return 10;
@@ -223,10 +223,11 @@ function isRecommendedModelId(provider: AIProviderId, id: string): boolean {
   const lower = id.toLowerCase();
   if (provider === 'gemini') {
     return (
+      lower === 'gemini-helium' ||
+      lower === 'gemini-3.5-flash-lite' ||
       lower === 'gemini-3-flash-preview' ||
       lower === 'gemini-2.5-flash' ||
       lower === 'gemini-2.5-flash-lite' ||
-      lower === 'gemini-2.0-flash' ||
       lower === 'gemini-2.5-pro'
     );
   }

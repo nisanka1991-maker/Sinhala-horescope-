@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import type { FullHoroscope } from '../types/astrology';
 import { ChartTraditional } from './ChartTraditional';
 import { ChartModern } from './ChartModern';
@@ -35,7 +35,6 @@ import {
   AlertCircle,
   Loader2,
   ChevronDown,
-  RefreshCw,
 } from 'lucide-react';
 import {
   generateMultiPagePdf,
@@ -60,20 +59,56 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
   const [statusMessage, setStatusMessage] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const cancelPdfRef = useRef<boolean>(false);
 
-  // AI-generated 20-page predictions state (powered by backend Gemini API)
+  const [isCapturingSingle, setIsCapturingSingle] = useState<boolean>(false);
+  const previewViewportRef = useRef<HTMLDivElement | null>(null);
+  const pagesContainerRef = useRef<HTMLDivElement | null>(null);
+  const A4_WIDTH_PX = 794;
+  const [previewScale, setPreviewScale] = useState<number>(1);
+  const [scaledContentHeight, setScaledContentHeight] = useState<number>(1123);
+
+  // AI-generated 20-page predictions state (direct single-button trigger)
   const aiSession = useAISession();
-  const [showAiPanel, setShowAiPanel] = useState<boolean>(false);
-  const [aiFocus, setAiFocus] = useState<string>('');
   const [isGeneratingAi, setIsGeneratingAi] = useState<boolean>(false);
-  const [aiError, setAiError] = useState<string | null>(null);
   const [aiSections, setAiSections] = useState<AI20PageSections | null>(null);
-  const [aiMeta, setAiMeta] = useState<{ provider: string; model: string; count: number; fallbackNotice?: string } | null>(null);
+  const [aiCount, setAiCount] = useState<number>(0);
   const [showAiOverlay, setShowAiOverlay] = useState<boolean>(true);
 
-  const handleGenerateAi20Pages = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setAiError(null);
+  useEffect(() => {
+    const updateMetrics = () => {
+      const vp = previewViewportRef.current;
+      const pc = pagesContainerRef.current;
+      if (vp) {
+        const availableWidth = Math.max(240, vp.clientWidth - 8);
+        setPreviewScale(Math.min(1, availableWidth / A4_WIDTH_PX));
+      }
+      if (pc) {
+        const h = pc.scrollHeight;
+        if (h > 0) setScaledContentHeight(h);
+      }
+    };
+
+    updateMetrics();
+    const rafId = requestAnimationFrame(updateMetrics);
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateMetrics) : null;
+    if (ro) {
+      if (previewViewportRef.current) ro.observe(previewViewportRef.current);
+      if (pagesContainerRef.current) ro.observe(pagesContainerRef.current);
+    }
+    window.addEventListener('resize', updateMetrics);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', updateMetrics);
+    };
+  }, [viewMode, currentPage, aiCount, showAiOverlay]);
+
+  const handleGenerateAi20Pages = async () => {
+    if (isGeneratingAi) return;
     setIsGeneratingAi(true);
+    setStatusMessage({
+      type: 'info',
+      text: 'AI පලාපල වාර්තාව සකසමින් පවතී... කරුණාකර රැඳී සිටින්න.',
+    });
     try {
       const selectedModel = aiSession.model.trim() || 'gemini-helium';
       const fallbackModels =
@@ -90,13 +125,15 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
           fallbackModels,
           autoFallback: aiSession.autoFallback,
           mode: 'report_20_pages',
-          question: aiFocus.trim() || undefined,
           chartSummary,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.success) {
-        setAiError(data.error || 'AI වාර්තාව ජනනය කිරීමට නොහැකි විය.');
+        setStatusMessage({
+          type: 'error',
+          text: data.error || 'AI පලාපල වාර්තාව ලබා ගැනීමට නොහැකි විය.',
+        });
         return;
       }
       const rawText = String(data.interpretation || data.text || '').trim();
@@ -104,38 +141,34 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
       if (parsed.matchedCount === 0) {
         if (rawText.length > 40) {
           setAiSections({ p20_blessing_summary: rawText, p9_personality: rawText.slice(0, 900) });
-          setAiMeta({
-            provider: String(data.provider || 'Google Gemini'),
-            model: String(data.model || selectedModel),
-            count: 2,
-            fallbackNotice: data.fallbackNotice ? String(data.fallbackNotice) : undefined,
-          });
+          setAiCount(2);
           setShowAiOverlay(true);
           setStatusMessage({
-            type: 'info',
-            text: `AI විග්‍රහය ලැබුණි (පිටු 9 සහ 20 ට එක් කරන ලදී — ${data.model || selectedModel}).`,
+            type: 'success',
+            text: 'AI පලාපල පිටු 20 වාර්තාවට එක් කරන ලදී!',
           });
+          if (currentPage < 9) setCurrentPage(9);
         } else {
-          setAiError('AI සේවාවෙන් සම්පූර්ණ වාර්තාවක් නොලැබුණි. වෙනත් Gemini මොඩලයක් තෝරා නැවත උත්සාහ කරන්න.');
+          setStatusMessage({
+            type: 'error',
+            text: 'AI සේවාවෙන් සම්පූර්ණ වාර්තාවක් නොලැබුණි. කරුණාකර නැවත උත්සාහ කරන්න.',
+          });
         }
         return;
       }
       setAiSections(parsed.sections);
-      setAiMeta({
-        provider: String(data.provider || 'Google Gemini'),
-        model: String(data.model || selectedModel),
-        count: parsed.matchedCount,
-        fallbackNotice: data.fallbackNotice ? String(data.fallbackNotice) : undefined,
-      });
+      setAiCount(parsed.matchedCount);
       setShowAiOverlay(true);
-      setShowAiPanel(false);
       setStatusMessage({
         type: 'success',
-        text: `AI පලාපල පිටු ${parsed.matchedCount} ක් සාර්ථකව පිටු 20 වාර්තාවට එක් කරන ලදී (${data.model || selectedModel})!`,
+        text: `AI පලාපල පිටු ${parsed.matchedCount} ක් සාර්ථකව පිටු 20 වාර්තාවට එක් කරන ලදී!`,
       });
       if (currentPage < 9) setCurrentPage(9);
     } catch {
-      setAiError('සේවාදායකය හා සම්බන්ධ වීමට නොහැකි විය. අන්තර්ජාල සබඳතාව පරීක්ෂා කරන්න.');
+      setStatusMessage({
+        type: 'error',
+        text: 'සේවාදායකය හා සම්බන්ධ වීමට නොහැකි විය. අන්තර්ජාල සබඳතාව පරීක්ෂා කරන්න.',
+      });
     } finally {
       setIsGeneratingAi(false);
     }
@@ -213,6 +246,7 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
     cancelPdfRef.current = false;
 
     try {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const pageIds = Array.from({ length: 20 }, (_, i) => `horoscope-page-${i + 1}`);
       const cleanName = personName.replace(/[^\w\u0D80-\u0DFF]/g, '_') || 'Horoscope';
       const filename = `${cleanName}_Horoscope_Report_20_Pages.pdf`;
@@ -252,8 +286,10 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
   // Download Current Page PDF
   const handleDownloadCurrentPagePdf = async () => {
     setShowDownloadMenu(false);
+    setIsCapturingSingle(true);
     setStatusMessage(null);
     try {
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
       const pageId = `horoscope-page-${currentPage}`;
       const cleanName = personName.replace(/[^\w\u0D80-\u0DFF]/g, '_') || 'Horoscope';
       const filename = `${cleanName}_Horoscope_Page_${currentPage.toString().padStart(2, '0')}.pdf`;
@@ -273,6 +309,8 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
         type: 'error',
         text: 'වත්මන් පිටුව PDF ලෙස සුරැකීම අසාර්ථක විය.',
       });
+    } finally {
+      setIsCapturingSingle(false);
     }
   };
 
@@ -342,28 +380,39 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 overflow-y-auto bg-stone-900/80 backdrop-blur-md flex flex-col items-center p-2 sm:p-4 print:p-0 print:bg-white print:static print:inset-auto">
+    <div className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden bg-stone-900/90 flex flex-col items-center p-2 sm:p-4 print:p-0 print:bg-white print:static print:inset-auto">
       {/* Control Bar (hidden during printing) */}
-      <div className="w-full max-w-5xl bg-[#241c15] text-[#f7efe0] rounded-2xl p-3 sm:p-4 mb-4 shadow-xl border border-amber-800/40 flex flex-wrap items-center justify-between gap-3 no-print sticky top-2 z-50">
-        <div className="flex items-center gap-2">
-          <BookOpen className="w-5 h-5 text-amber-400" />
-          <div>
-            <h3 className="font-bold text-sm sm:text-base text-amber-200">
-              පිටු 20 ක පරිපූර්ණ ජන්ම පත්‍ර පලාපල වාර්තාව
-            </h3>
-            <p className="text-[11px] text-stone-400">
-              ජන්මියා: <strong className="text-white">{personName}</strong> • ලග්නය:{' '}
-              <strong className="text-amber-300">{lagna?.rashi_name_si || 'මේෂ'}</strong>
-            </p>
+      <div className="w-full max-w-5xl shrink-0 bg-[#241c15] text-[#f7efe0] rounded-2xl p-2.5 sm:p-3.5 mb-2.5 sm:mb-4 shadow-xl border border-amber-800/40 flex flex-col gap-2 sm:gap-2.5 no-print sticky top-1.5 sm:top-2 z-50">
+        {/* Top Header Row */}
+        <div className="flex items-center justify-between gap-2 w-full">
+          <div className="flex items-center gap-2 min-w-0">
+            <BookOpen className="w-4 h-4 sm:w-5 sm:h-5 text-amber-400 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="font-bold text-xs sm:text-base text-amber-200 truncate">
+                පිටු 20 ක පරිපූර්ණ ජන්ම පත්‍ර පලාපල වාර්තාව
+              </h3>
+              <p className="text-[10px] sm:text-[11px] text-stone-400 truncate">
+                ජන්මියා: <strong className="text-white">{personName}</strong> • ලග්නය:{' '}
+                <strong className="text-amber-300">{lagna?.rashi_name_si || 'මේෂ'}</strong>
+              </p>
+            </div>
           </div>
+
+          <button
+            onClick={onClose}
+            className="p-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 hover:text-white cursor-pointer shrink-0"
+            title="වසන්න"
+          >
+            <X className="w-4 h-4 sm:w-5 sm:h-5" />
+          </button>
         </div>
 
-        {/* View mode toggle & Page selector */}
-        <div className="flex items-center gap-2 flex-wrap">
-          <div className="bg-stone-800 p-1 rounded-xl flex items-center text-xs">
+        {/* View mode toggle, Page selector & Action buttons */}
+        <div className="flex items-center justify-between gap-1.5 sm:gap-2 flex-wrap w-full">
+          <div className="bg-stone-800 p-0.5 sm:p-1 rounded-xl flex items-center text-[11px] sm:text-xs">
             <button
               onClick={() => setViewMode('paginated')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
                 viewMode === 'paginated'
                   ? 'bg-amber-700 text-white font-bold'
                   : 'text-stone-300 hover:text-white'
@@ -373,7 +422,7 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
             </button>
             <button
               onClick={() => setViewMode('continuous')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
+              className={`px-2 sm:px-2.5 py-1 rounded-lg font-medium transition cursor-pointer ${
                 viewMode === 'continuous'
                   ? 'bg-amber-700 text-white font-bold'
                   : 'text-stone-300 hover:text-white'
@@ -398,7 +447,7 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
                 aria-label="පිටුව තෝරන්න"
                 value={currentPage}
                 onChange={(e) => setCurrentPage(parseInt(e.target.value, 10))}
-                className="bg-stone-800 text-amber-300 font-bold text-xs rounded-lg px-2 py-1.5 border border-stone-700 outline-hidden cursor-pointer"
+                className="bg-stone-800 text-amber-300 font-bold text-xs rounded-lg px-2 py-1.5 border border-stone-700 outline-hidden cursor-pointer max-w-[165px] sm:max-w-[260px] truncate"
               >
                 {pageTitles.map((t, idx) => (
                   <option key={idx + 1} value={idx + 1}>
@@ -418,24 +467,29 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
             </div>
           )}
 
-          {/* AI 20-Page Predictions Toggle Button */}
-          <button
-            type="button"
-            onClick={() => setShowAiPanel((v) => !v)}
-            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl font-bold text-xs shadow-md transition cursor-pointer border ${
-              aiMeta
-                ? 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-500/60'
-                : 'bg-gradient-to-r from-indigo-600 to-purple-700 hover:from-indigo-500 hover:to-purple-600 text-white border-indigo-400/50'
-            }`}
-            title="AI මගින් පිටු 9–20 සඳහා පුද්ගලික පලාපල ජනනය කරන්න"
-          >
-            {isGeneratingAi ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-            )}
-            <span>{aiMeta ? `AI යාවත්කාලීන (${aiMeta.count}/12)` : 'AI පලාපල ජනනය'}</span>
-          </button>
+          {/* Action buttons group */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {/* Direct single-click AI Horoscope Button */}
+            <button
+              type="button"
+              disabled={isGeneratingAi}
+              onClick={handleGenerateAi20Pages}
+              className={`flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl font-bold text-[11px] sm:text-xs shadow-md transition cursor-pointer border disabled:opacity-60 ${
+                aiCount > 0
+                  ? 'bg-emerald-700 hover:bg-emerald-600 text-white border-emerald-500/60'
+                  : 'bg-gradient-to-r from-indigo-600 to-purple-700 hover:from-indigo-500 hover:to-purple-600 text-white border-indigo-400/50'
+              }`}
+              title="AI පලාපල වාර්තාවට එක් කරන්න"
+            >
+              {isGeneratingAi ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+              )}
+              <span>
+                {isGeneratingAi ? 'AI සකසමින්...' : aiCount > 0 ? 'AI යාවත්කාලීන' : 'AI පලාපල'}
+              </span>
+            </button>
 
           {/* PDF Download Dropdown & Action Buttons */}
           <div className="relative">
@@ -515,147 +569,26 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
             )}
           </div>
 
-          <button
-            onClick={onClose}
-            className="p-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 hover:text-white cursor-pointer ml-1"
-            title="වසන්න"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          </div>
         </div>
       </div>
 
-      {/* Collapsible AI 20-Page Generator Panel (no-print) */}
-      {showAiPanel && (
-        <form
-          onSubmit={handleGenerateAi20Pages}
-          className="w-full max-w-5xl bg-[#2a2018] text-[#f7efe0] rounded-2xl p-4 mb-3 shadow-xl border border-amber-600/50 space-y-3 no-print text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-amber-800/40">
-            <div className="flex items-center gap-2 font-bold text-amber-200 text-sm">
-              <Sparkles className="w-4 h-4 text-amber-400" />
-              <span>Google Gemini AI මගින් පිටු 20 වාර්තාවේ පලාපල (Pages 9–20) ජනනය කරන්න</span>
-            </div>
-            <div className="flex items-center gap-2">
-              {aiMeta && (
-                <button
-                  type="button"
-                  onClick={() => setShowAiOverlay((v) => !v)}
-                  className="px-2.5 py-1 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-200 border border-stone-600 cursor-pointer"
-                >
-                  {showAiOverlay ? 'AI පලාපල සඟවන්න' : 'AI පලාපල පෙන්වන්න'}
-                </button>
-              )}
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-700">
-                {aiSession.aiConfigured === false ? 'Backend වින්‍යාසය අවශ්‍යයි' : 'සේවාදායකය හරහා සම්බන්ධයි'}
-              </span>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-end">
-            <div>
-              <label className="block text-[11px] font-semibold text-amber-200 mb-1">
-                Google Gemini මොඩලය ({aiSession.availableModels.length} ලබාගත හැක)
-              </label>
-              <div className="flex items-center gap-1.5">
-                <select
-                  value={aiSession.model}
-                  onChange={(e) => aiSession.setModel(e.target.value)}
-                  className="flex-1 px-2.5 py-2 rounded-xl bg-stone-900 border border-amber-500/60 text-amber-100 font-mono outline-hidden"
-                >
-                  {aiSession.availableModels.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.recommended ? '⭐ ' : ''}
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={aiSession.isLoadingModels}
-                  onClick={() => aiSession.refreshModels()}
-                  className="p-2 rounded-xl bg-amber-900 hover:bg-amber-800 text-amber-100 cursor-pointer disabled:opacity-40"
-                  title="AI තත්ත්වය නැවුම් කරන්න"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${aiSession.isLoadingModels ? 'animate-spin' : ''}`} />
-                </button>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] font-semibold text-amber-200 mb-1">
-                විශේෂ අවධානය (Optional)
-              </label>
-              <input
-                type="text"
-                value={aiFocus}
-                onChange={(e) => setAiFocus(e.target.value)}
-                placeholder="උදා. වෘත්තීය වෙනසක්, විදේශ ගමන්, විවාහය..."
-                className="w-full px-3 py-2 rounded-xl bg-stone-900 border border-stone-700 text-stone-100 outline-hidden"
-              />
-            </div>
-          </div>
-
-          {aiSession.modelStatus && (
-            <div className={`text-[11px] ${aiSession.modelStatus.kind === 'ok' ? 'text-emerald-300' : 'text-rose-300'}`}>
-              {aiSession.modelStatus.msg}
-            </div>
-          )}
-
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
-            <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-300 shrink-0 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={aiSession.autoFallback}
-                onChange={(e) => aiSession.setAutoFallback(e.target.checked)}
-              />
-              <span>503/429 ස්වයංක්‍රීය මාරු වීම</span>
-            </label>
-            <button
-              type="submit"
-              disabled={isGeneratingAi || aiSession.aiConfigured === false}
-              className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-700 hover:from-amber-400 hover:to-amber-600 text-amber-950 font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60 shrink-0"
-            >
-              {isGeneratingAi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-              <span>{isGeneratingAi ? 'පිටු 9–20 සකසමින් පවතී...' : 'පිටු 20 AI වාර්තාව ජනනය කරන්න'}</span>
-            </button>
-          </div>
-
-          {aiError && (
-            <div className="p-2.5 rounded-xl bg-rose-950/90 border border-rose-700 text-rose-100 text-[11px] flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
-              <span>{aiError}</span>
-            </div>
-          )}
-        </form>
-      )}
-
-      {/* Active AI Report Status Strip (no-print) */}
-      {aiMeta && !showAiPanel && (
+      {/* Minimal AI Toggle Strip (no-print) */}
+      {aiCount > 0 && (
         <div className="w-full max-w-5xl mb-3 px-3.5 py-2 rounded-xl bg-indigo-950/90 border border-indigo-500/40 text-indigo-100 text-[11px] flex flex-wrap items-center justify-between gap-2 no-print">
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
             <Sparkles className="w-3.5 h-3.5 text-amber-300" />
             <span>
-              <strong>AI පලාපල සක්‍රීයයි:</strong> {aiMeta.provider} • <span className="font-mono">{aiMeta.model}</span> • පිටු {aiMeta.count}/12
+              <strong>AI පලාපල සක්‍රීයයි</strong>
             </span>
-            {aiMeta.fallbackNotice && <span className="text-amber-300">({aiMeta.fallbackNotice})</span>}
           </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowAiOverlay((v) => !v)}
-              className="px-2.5 py-1 rounded-lg bg-indigo-800 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
-            >
-              {showAiOverlay ? 'AI සඟවා මුල් පිටු බලන්න' : 'AI පලාපල පෙන්වන්න'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowAiPanel(true)}
-              className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-semibold cursor-pointer"
-            >
-              නැවත ජනනය කරන්න
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => setShowAiOverlay((v) => !v)}
+            className="px-2.5 py-1 rounded-lg bg-indigo-800 hover:bg-indigo-700 text-white font-semibold cursor-pointer"
+          >
+            {showAiOverlay ? 'AI සඟවා මුල් පිටු බලන්න' : 'AI පලාපල පෙන්වන්න'}
+          </button>
         </div>
       )}
 
@@ -746,54 +679,86 @@ export const ComprehensiveReport20Pages: React.FC<ComprehensiveReportProps> = ({
         </div>
       )}
 
-      {/* Printable Report Document (A4 Container) */}
-      <div className="w-full overflow-x-auto flex flex-col items-center py-2 px-1">
-        <div id="pages-container" className="w-[210mm] min-w-[210mm] max-w-[210mm] space-y-6 print:space-y-0 print:w-full print:max-w-none relative flex flex-col items-center">
-          {Array.from({ length: 20 }, (_, i) => i + 1).map((pageNum) => {
-            const isVisible = isGeneratingPdf || viewMode === 'continuous' || pageNum === currentPage;
-            return (
-              <ReportPageSheet
-                key={pageNum}
-                id={`horoscope-page-${pageNum}`}
-                pageNum={pageNum}
-                horoscope={horoscope}
-                birthYear={birthYear}
-                currentYear={currentYear}
-                currentAge={currentAge}
-                hasErashtaka={hasErashtaka}
-                erashtakaStatus={erashtakaStatus}
-                hasKujaDosha={hasKujaDosha}
-                marsHouse={marsHouse}
-                aiSectionText={(() => {
-                  if (!showAiOverlay || !aiSections) return undefined;
-                  const pageAiMeta = AI_20_PAGE_KEYS.find((k) => k.page === pageNum);
-                  return pageAiMeta ? aiSections[pageAiMeta.key] : undefined;
-                })()}
-                aiModelLabel={aiMeta?.model}
+      {/* Printable Report Document (Responsive A4 Preview — 1:1 unscaled during PDF capture/print) */}
+      <div
+        ref={previewViewportRef}
+        className="w-full max-w-5xl shrink-0 flex justify-center py-2 overflow-x-clip print:overflow-visible print:max-w-none print:p-0"
+      >
+        {(() => {
+          const activeScale = isGeneratingPdf || isCapturingSingle ? 1 : previewScale;
+          const isScaled = activeScale < 0.999;
+          return (
+            <div
+              className="shrink-0 print:!w-full print:!h-auto relative"
+              style={
+                isScaled
+                  ? {
+                      width: `${Math.round(A4_WIDTH_PX * activeScale)}px`,
+                      height: `${Math.ceil(scaledContentHeight * activeScale)}px`,
+                    }
+                  : { width: '794px' }
+              }
+            >
+              <div
+                ref={pagesContainerRef}
+                id="pages-container"
+                className="w-[794px] min-w-[794px] max-w-[794px] gap-6 print:gap-0 print:w-full print:min-w-0 print:max-w-none print:!transform-none relative flex flex-col items-center"
                 style={
-                  isVisible
-                    ? undefined
-                    : {
-                        position: 'fixed',
-                        left: '-9999px',
-                        top: 0,
-                        width: '210mm',
-                        minWidth: '210mm',
-                        maxWidth: '210mm',
-                        height: '297mm',
-                        minHeight: '297mm',
-                        maxHeight: '297mm',
-                        boxSizing: 'border-box',
-                        overflow: 'hidden',
-                        opacity: 1,
-                        pointerEvents: 'none',
-                        zIndex: -1,
+                  isScaled
+                    ? {
+                        transform: `scale(${activeScale})`,
+                        transformOrigin: 'top left',
                       }
+                    : undefined
                 }
-              />
-            );
-          })}
-        </div>
+              >
+                {Array.from({ length: 20 }, (_, i) => i + 1).map((pageNum) => {
+                  const isVisible = isGeneratingPdf || viewMode === 'continuous' || pageNum === currentPage;
+                  return (
+                    <ReportPageSheet
+                      key={pageNum}
+                      id={`horoscope-page-${pageNum}`}
+                      pageNum={pageNum}
+                      horoscope={horoscope}
+                      birthYear={birthYear}
+                      currentYear={currentYear}
+                      currentAge={currentAge}
+                      hasErashtaka={hasErashtaka}
+                      erashtakaStatus={erashtakaStatus}
+                      hasKujaDosha={hasKujaDosha}
+                      marsHouse={marsHouse}
+                      aiSectionText={(() => {
+                        if (!showAiOverlay || !aiSections) return undefined;
+                        const pageAiMeta = AI_20_PAGE_KEYS.find((k) => k.page === pageNum);
+                        return pageAiMeta ? aiSections[pageAiMeta.key] : undefined;
+                      })()}
+                      style={
+                        isVisible
+                          ? undefined
+                          : {
+                              position: 'fixed',
+                              left: '-9999px',
+                              top: 0,
+                              width: '794px',
+                              minWidth: '794px',
+                              maxWidth: '794px',
+                              height: '1123px',
+                              minHeight: '1123px',
+                              maxHeight: '1123px',
+                              boxSizing: 'border-box',
+                              overflow: 'hidden',
+                              opacity: 1,
+                              pointerEvents: 'none',
+                              zIndex: -1,
+                            }
+                      }
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
@@ -814,7 +779,6 @@ interface PageSheetProps {
   hasKujaDosha: boolean;
   marsHouse: number;
   aiSectionText?: string;
-  aiModelLabel?: string;
 }
 
 const ReportPageSheet: React.FC<PageSheetProps> = ({
@@ -831,7 +795,6 @@ const ReportPageSheet: React.FC<PageSheetProps> = ({
   hasKujaDosha,
   marsHouse,
   aiSectionText,
-  aiModelLabel,
 }) => {
   const { birth_details, lagna, chandra_lagna, planets, bhavas = [], panchanga, dasha, navamsa } = horoscope || {};
   const bd = birth_details || ({} as any);
@@ -848,10 +811,10 @@ const ReportPageSheet: React.FC<PageSheetProps> = ({
     <div
       id={id || `horoscope-page-${pageNum}`}
       style={style}
-      className={`bg-[#fffefb] text-stone-900 border-2 border-amber-900/30 rounded-2xl shadow-2xl p-6 sm:p-10 min-h-[297mm] flex flex-col justify-between relative print:shadow-none print:border-none print:rounded-none print:p-8 print:break-after-page print:min-h-screen ${className || ''}`}
+      className={`w-full bg-[#fffefb] text-stone-900 border-2 border-amber-900/30 rounded-2xl shadow-2xl p-10 min-h-[1123px] flex flex-col justify-between relative print:shadow-none print:border-none print:rounded-none print:p-8 print:break-after-page print:min-h-screen ${className || ''}`}
     >
       {/* Ornamental Frame Border */}
-      <div className="absolute inset-2 sm:inset-3 border border-amber-900/20 rounded-xl pointer-events-none print:inset-0 print:border print:border-amber-900/40" />
+      <div className="absolute inset-3 border border-amber-900/20 rounded-xl pointer-events-none print:inset-0 print:border print:border-amber-900/40" />
 
       {/* Header */}
       <div className="relative pb-3 border-b-2 border-amber-900/20 flex items-center justify-between text-xs text-stone-600">
@@ -869,9 +832,8 @@ const ReportPageSheet: React.FC<PageSheetProps> = ({
       <div className="relative py-4 flex-1">
         {aiSectionText && pageNum >= 9 && pageNum <= 20 && (
           <div className="mb-4 p-3.5 rounded-xl bg-amber-50/90 border border-amber-400/80 text-stone-900 space-y-1.5 shadow-2xs">
-            <div className="flex items-center justify-between gap-2 text-[10px] font-bold text-amber-900 pb-1 border-b border-amber-300/60">
-              <span>✨ AI ගණනය-පදනම් විග්‍රහය (AI-Generated Chart Reading)</span>
-              {aiModelLabel && <span className="font-mono opacity-80">{aiModelLabel}</span>}
+            <div className="flex items-center gap-2 text-[10px] font-bold text-amber-900 pb-1 border-b border-amber-300/60">
+              <span>✨ AI ජන්ම පත්‍ර විග්‍රහය</span>
             </div>
             <div className="text-[11px] leading-relaxed text-stone-800 space-y-1">
               {aiSectionText
